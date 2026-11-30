@@ -3,19 +3,17 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.2.2</title>
-      <sparkle:version>200290000</sparkle:version>
-      <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+      <title>v0.3.0</title>
+      <sparkle:version>300090000</sparkle:version>
+      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Maximized windows now grow and shrink with the same smooth movement and speed as the system's own fill.
-- Dragging a maximized window by its title bar now works like the system's own: the window stays still for a moment, then comes away under the pointer at its earlier size and follows it.
-- New choice under "Maximize windows" in Settings: leave a gap between a maximized window and the edges of the screen (off, small, medium or large).
-- Double-clicking the title bar now maximizes windows in more apps, such as T3 Code and GitHub Desktop, instead of filling the screen the system's way.
-- Clicking the green button no longer sometimes opens full screen when another app is slow to answer.
-- Dragging a maximized Mail window now restores it, instead of moving it at its maximized size.
-- The Windows tab in Settings now fits its content, so there is nothing to scroll.
+      <description sparkle:format="plain-text">- New: Arrange Windows. It puts each kind of app in its own place on each screen: browsers top left, reading and listening top right, mail, notes and calendars bottom left, chat bottom right, and your work in the middle, round a centred main window. A part of every window stays in view, so you can click any window. Each window gets a size that shows its sidebars and suits the screen. Choose it from the menu bar menu or Settings, or open `simplemacfixes://arrange-windows` from Raycast, Shortcuts or a keyboard tool.
+- You can move an app to another place on the Windows tab in Settings, with Edit.
+- New: Maximize All Windows. It maximizes every window on its own screen at once, with no animation. Choose it from the menu bar menu, or open `simplemacfixes://maximize-windows`.
+- New choice on the Fixes tab: Fit the Dock to the screen. It sets the Dock's size to suit the main screen: 32, 48 or 64 points. Your own Dock settings come back when you turn it off.
+- Settings is wider, with two columns, so no tab gets tall. Settings now has four tabs: General, Windows, Fixes and Keyboard.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.2.2/Simple-Mac-Fixes-v0.2.2-macos-x64.zip" length="3823609" type="application/octet-stream" sparkle:edSignature="lLM5C+4RWpysr/If7U23RY/l4Euc9YghbVuJmKXTPVb+5Ay5PXzkE5L1KEeetNd5ow105KRhKurf/VfO/yBiCw==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.0/Simple-Mac-Fixes-v0.3.0-macos-x64.zip" length="4001497" type="application/octet-stream" sparkle:edSignature="EQRmaAuVc7bnWae0Z6j8K+3dYxYVlDFi3mLKn8bd4BGkfIS+7o6TkfhbJB6vAXQ2yN1CZvQ7tkmciYrEJuAxDw==" />
     </item>
   </channel>
 </rss>
