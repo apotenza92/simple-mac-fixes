@@ -398,10 +398,12 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         }
     }
 
-    /// Reset Settings: no saved setup and no old choices, so the next load is `.standard`.
+    /// Reset Settings: no saved setup and no old choices, so the next load is `.standard`, and
+    /// no sizes that apps kept (`KeptSizeStore`), so each app is asked for its own size again.
     public static func reset(in defaults: UserDefaults) {
         defaults.removeObject(forKey: defaultsKey)
         defaults.removeObject(forKey: LegacyRegion.defaultsKey)
+        KeptSizeStore.clear(in: defaults)
     }
 
     private static let loggedUnreadable = OSAllocatedUnfairLock(initialState: false)

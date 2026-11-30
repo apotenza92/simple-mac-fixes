@@ -87,7 +87,8 @@ public final class WindowArranger: @unchecked Sendable {
             // Dock settings (auto-hide, size, edge) count at once, on the screen that has it.
             let area = DockSpace.usableArea(of: bounds, menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY)
             let apps = running.map { app, info in
-                RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size))
+                RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size),
+                           bundle: info.bundleIdentifier)
             }
             return (bounds, area, apps)
         }
@@ -130,6 +131,8 @@ public final class WindowArranger: @unchecked Sendable {
     private struct RunningApp {
         let pid: pid_t
         let facts: PlanApp
+        /// Names the app in the sizes it kept (`KeptSizeStore`); none for an app with no bundle identifier.
+        let bundle: String?
     }
 
     private struct Window {
@@ -144,6 +147,7 @@ public final class WindowArranger: @unchecked Sendable {
     private struct Asked {
         let window: Window
         let size: CGSize
+        let bundle: String?
     }
 
     /// The app and window in use when the arrange started.
@@ -177,9 +181,10 @@ public final class WindowArranger: @unchecked Sendable {
         timing.mark("prepare")
         let depths = Self.depths()
         // Speed first, at the user's request: windows move at once to their app's size, or to
-        // the size the window kept for that request before (`keptSizes`: WhatsApp keeps 800 × 600,
-        // Reeder a height its content needs). Sizes are learnt after the move (`followUp`).
-        let known = Self.knownSizes(since: Date().addingTimeInterval(-300))
+        // the size its app kept for that request before (`KeptSizeStore`, saved: WhatsApp keeps
+        // 800 × 600, Reeder a height its content needs). Sizes are learnt after the move
+        // (`followUp`). Read once here, not for each window.
+        let known = KeptSizeStore.shared.sizes()
         var found: [Window] = []
         var entries: [PlanEntry] = []
         var requested: [ObjectIdentifier: Asked] = [:]
@@ -187,9 +192,9 @@ public final class WindowArranger: @unchecked Sendable {
             for window in windows(of: app.pid, on: screenBounds, depths: depths) {
                 found.append(window)
                 entries.append(PlanEntry(id: found.count - 1, frame: window.frame, depth: window.depth,
-                                         keptSize: keptKey(window, size: app.facts.size).flatMap { known[$0] },
+                                         keptSize: KeptSizeStore.key(app: app.bundle, asked: app.facts.size).flatMap { known[$0] },
                                          app: app.facts))
-                requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size)
+                requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size, bundle: app.bundle)
             }
         }
         timing.mark("read windows")
@@ -223,46 +228,21 @@ public final class WindowArranger: @unchecked Sendable {
                                  run: run, focus: focus, again: false) })
     }
 
-    /// The size each window kept for a requested size, and when, for this session. Read and
-    /// written only under `keptLock`.
-    nonisolated(unsafe) private static var keptSizes: [String: (size: CGSize, at: Date)] = [:]
-    /// The screens are arranged at the same time, so the sizes are read and written under a lock.
-    private static let keptLock = NSLock()
-
-    /// The sizes learnt since `date`. Older sizes are removed.
-    private static func knownSizes(since date: Date) -> [String: CGSize] {
-        keptLock.lock()
-        defer { keptLock.unlock() }
-        keptSizes = keptSizes.filter { $0.value.at >= date }
-        return keptSizes.mapValues(\.size)
-    }
-
-    private static func remember(_ size: CGSize, for key: String) {
-        keptLock.lock()
-        keptSizes[key] = (size, Date())
-        keptLock.unlock()
-    }
     private static let generation = Generation()
-
-    /// None for a window with no window number: sizes learnt for one such window went to others.
-    private static func keptKey(_ window: Window, size: CGSize) -> String? {
-        var number: CGWindowID = 0
-        guard _AXUIElementGetWindow(window.element, &number) == .success, number != 0 else { return nil }
-        return "\(number):\(Int(size.width))x\(Int(size.height))"
-    }
 
     /// After the move, in the background, up to 1 s: windows still on their way (apps that
     /// animate, Finder putting a window back) are placed again every 0.3 s; a window that stopped
-    /// at another size than asked has that size remembered, and the arrange runs once more with
-    /// it. A newer arrange stops this at once.
+    /// at another size than asked has that size saved for its app (`KeptSizeStore`), and the
+    /// arrange runs once more with it. A newer arrange stops this at once.
     private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect)],
                                  requested: [ObjectIdentifier: Asked],
                                  area: CGRect, run: Int, again: Bool, redo: () -> Void) {
         var waiting = plans
         var previous: [ObjectIdentifier: (size: CGSize, reads: Int)] = [:]
         var learnt = false
-        let deadline = Date().addingTimeInterval(1.0)
-        var placedAt = Date()
+        let begun = Date()
+        let deadline = begun.addingTimeInterval(1.0)
+        var placedAt = begun
         while !waiting.isEmpty, Date() < deadline, generation.isCurrent(run) {
             Thread.sleep(forTimeInterval: 0.05)
             waiting = waiting.filter { plan in
@@ -278,11 +258,14 @@ public final class WindowArranger: @unchecked Sendable {
                 // again instead.
                 let wanted = plan.frame.size
                 let near = now.width <= wanted.width * 1.5 && now.height <= wanted.height * 1.5
-                // A window still at its size from before the move has not answered yet (Ardia, a
-                // Chromium browser, kept 1280 × 853 for a moment and that was taken for its least
-                // size): its size is not learnt, and it is placed again.
+                // A window still at its size from before the move may not have answered yet (Ardia,
+                // a Chromium browser, kept 1280 × 853 for a moment and that was taken for its
+                // least size): its size is not learnt at first, and it is placed again. A window
+                // that is still there after 0.5 s and a second request has answered: that is its
+                // smallest size (WhatsApp, at 800 × 600 from the last arrange, for 800 × 533).
+                let patient = Date().timeIntervalSince(begun) >= 0.5
                 if reads >= 3, near, !close(now.size, wanted), let asked = requested[id],
-                   !close(now.size, asked.window.frame.size),
+                   patient || !close(now.size, asked.window.frame.size),
                    Date().timeIntervalSince(placedAt) > 0.25 {
                     // Only a side that stayed larger than asked is learnt (a smallest size). A
                     // side that stayed smaller (Finder rounds its height down: 591 for 624) is
@@ -291,11 +274,11 @@ public final class WindowArranger: @unchecked Sendable {
                     // A window larger than asked can stick out of the screen (WhatsApp did on the
                     // user's laptop): it moves back onto it at once.
                     pullIn(plan.element, from: now, into: area)
-                    if grew.width || grew.height, let key = keptKey(asked.window, size: asked.size) {
+                    if grew.width || grew.height {
                         let base = asked.size
-                        remember(CGSize(width: grew.width ? max(now.width, base.width) : base.width,
-                                        height: grew.height ? max(now.height, base.height) : base.height),
-                                 for: key)
+                        let kept = CGSize(width: grew.width ? max(now.width, base.width) : base.width,
+                                          height: grew.height ? max(now.height, base.height) : base.height)
+                        KeptSizeStore.shared.remember(kept, app: asked.bundle, asked: base)
                         learnt = true
                     }
                     return false
@@ -386,7 +369,7 @@ public final class WindowArranger: @unchecked Sendable {
     /// Position, then size, then position again: a window that keeps another size
     /// still goes against its slot's free corner, so that corner stays free.
     /// Position, size, then position again (some apps move a window as it changes size). The
-    /// target already has the size the window keeps (`keptSizes`), so the size is not read back
+    /// target already has the size the window keeps (`KeptSizeStore`), so the size is not read back
     /// here: read during an animation, Reeder's old size was taken for its new one.
     private static func place(_ window: AXUIElement, at target: CGRect) {
         set(kAXPositionAttribute, CGPoint(x: target.minX, y: target.minY), type: .cgPoint, on: window)
