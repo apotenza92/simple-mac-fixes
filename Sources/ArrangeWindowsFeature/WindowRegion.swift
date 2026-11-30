@@ -54,6 +54,43 @@ public enum AppShape: String, CaseIterable, Sendable {
     public var size: CGSize { rule.size(on: AppProfiles.referenceArea) }
 }
 
+extension ZoneWindowSize {
+    /// The template for a size that the person chooses for one app (UI: Extra small to Extra
+    /// large). Each is a share of the screen between a least and a largest size, as the rules
+    /// of the app shapes are, so one choice scales on every screen. The five go up in step: on
+    /// any screen a larger choice is never smaller, across or down (`ZoneEditorModelTests`).
+    /// Extra small, medium and extra large are the chat, three-panes and browser rules; large is
+    /// the document rule's share of the screen with caps below extra large's; small is between
+    /// extra small and medium. No app's name is tied to any of them.
+    public var rule: SizeRule {
+        switch self {
+        case .extraSmall: AppShape.chat.rule
+        case .small:
+            SizeRule(width: 0.38, height: 0.52, minWidth: 800, maxWidth: 1200, minHeight: 540, maxHeight: 900,
+                     ratios: 1.33...1.5)
+        case .medium: AppShape.threePanes.rule
+        case .large:
+            SizeRule(width: 0.56, height: 0.72, minWidth: 1200, maxWidth: 1700, minHeight: 760, maxHeight: 1200,
+                     ratios: 1.4...1.6)
+        case .extraLarge: AppShape.browser.rule
+        }
+    }
+
+    /// The template nearest to an app shape that an earlier version saved (its raw value), so an
+    /// old choice still gives about the same size. A tall list has no template (it is an app's
+    /// own shape for Reminders and to-do apps), and an unknown value is ignored: both give nil,
+    /// the app's own size.
+    init?(legacyShape raw: String) {
+        switch raw {
+        case "chat": self = .extraSmall
+        case "threePanes", "player": self = .medium
+        case "document": self = .large
+        case "browser": self = .extraLarge
+        default: return nil
+        }
+    }
+}
+
 /// How an app's windows are sized on a screen, at the user's request: a share of the screen's
 /// width and of its height, kept between a least and a largest size in points, and between a
 /// narrowest and a widest shape. So a larger screen never gives a smaller window: one rule
@@ -137,11 +174,11 @@ public enum AppProfiles {
     /// The usable part of a 13-inch MacBook Air.
     public static let compactArea = CGSize(width: 1470, height: 890)
 
-    /// The rule for an app: its shape's (`shape` when the person chose one, else the app's own),
-    /// or one from its zone's size for other apps; its least width raised to what shows its main
-    /// panes (`compactWidths`, `leastWidths`).
-    public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, shape chosen: AppShape? = nil) -> SizeRule {
-        var rule = (chosen ?? shape(for: app))?.rule ?? {
+    /// The rule for an app: the template the person chose for it (`ZoneWindowSize.rule`), else
+    /// its shape's, or one from its zone's size for other apps; its least width raised to what
+    /// shows its main panes (`compactWidths`, `leastWidths`).
+    public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, size chosen: ZoneWindowSize? = nil) -> SizeRule {
+        var rule = chosen?.rule ?? shape(for: app)?.rule ?? {
             let size = otherAppsSize.size
             return SizeRule(width: size.width / referenceArea.width, height: size.height / referenceArea.height,
                             minWidth: size.width * 0.65, maxWidth: size.width * 1.5,
@@ -161,9 +198,9 @@ public enum AppProfiles {
     /// The window size for an app in a zone on a screen (`SizeRule`). An app with a measured
     /// width for every pane (`paneWidths`) takes that width when its size comes near it, so a
     /// side panel shows rather than hides just below it.
-    public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, shape: AppShape? = nil,
+    public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, chosen: ZoneWindowSize? = nil,
                             screen: CGSize = referenceArea) -> CGSize {
-        let rule = rule(for: app, otherAppsSize: otherAppsSize, shape: shape)
+        let rule = rule(for: app, otherAppsSize: otherAppsSize, size: chosen)
         var size = rule.size(on: screen)
         if let id = app.bundleIdentifier, let pane = AppProfiles.match(id, in: paneWidths),
            size.width < pane, size.width >= pane * 0.95, pane <= rule.maxWidth, pane <= screen.width {

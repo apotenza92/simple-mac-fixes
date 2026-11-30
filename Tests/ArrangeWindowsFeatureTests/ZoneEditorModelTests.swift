@@ -363,9 +363,9 @@ final class ZoneEditorModelTests: XCTestCase {
     func testAnAppMovedToAnotherZoneKeepsItsRoleAndSize() {
         var model = model()
         model.setRole(.around, for: "com.t3tools.t3code", in: "middle")
-        model.setShape(.chat, for: "com.t3tools.t3code", in: "middle")
+        model.setAppSize(.extraSmall, for: "com.t3tools.t3code", in: "middle")
         model.addApp("com.t3tools.t3code", to: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.apps, [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .around, shape: .chat)])
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.apps, [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .around, size: .extraSmall)])
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps, [])
     }
 
@@ -413,13 +413,13 @@ final class ZoneEditorModelTests: XCTestCase {
     func testMoveAppFromAnotherZonesListRemovesItThereAndKeepsRoleAndSize() {
         var model = model()
         model.setRole(.around, for: "com.apple.Notes", in: "bottomLeft")
-        model.setShape(.document, for: "com.apple.Notes", in: "bottomLeft")
+        model.setAppSize(.large, for: "com.apple.Notes", in: "bottomLeft")
         model.moveApp("com.apple.Notes", to: "middle")
         XCTAssertFalse(model.setup.zone(id: "bottomLeft")!.apps.contains { $0.bundleIdentifier == "com.apple.Notes" })
         let moved = model.setup.zone(id: "middle")?.apps.last
         XCTAssertEqual(moved?.bundleIdentifier, "com.apple.Notes")
         XCTAssertEqual(moved?.role, .around)
-        XCTAssertEqual(moved?.shape, .document)
+        XCTAssertEqual(moved?.size, .large)
         assertValid(model)
     }
 
@@ -462,15 +462,15 @@ final class ZoneEditorModelTests: XCTestCase {
     func testRoleAndShapeCanBeSetAndCleared() {
         var model = model()
         model.setRole(.around, for: "com.t3tools.t3code", in: "middle")
-        model.setShape(.tallList, for: "com.t3tools.t3code", in: "middle")
-        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.first, ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .around, shape: .tallList))
+        model.setAppSize(.small, for: "com.t3tools.t3code", in: "middle")
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.first, ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .around, size: .small))
         model.setRole(nil, for: "com.t3tools.t3code", in: "middle")
-        model.setShape(nil, for: "com.t3tools.t3code", in: "middle")
+        model.setAppSize(nil, for: "com.t3tools.t3code", in: "middle")
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps.first, ZoneApp(bundleIdentifier: "com.t3tools.t3code"))
         // A zone that is not there changes nothing.
         let before = model.setup
         model.setRole(.main, for: "com.example.app", in: "nowhere")
-        model.setShape(.chat, for: "com.example.app", in: "nowhere")
+        model.setAppSize(.extraSmall, for: "com.example.app", in: "nowhere")
         XCTAssertEqual(model.setup, before)
     }
 
@@ -480,9 +480,9 @@ final class ZoneEditorModelTests: XCTestCase {
         var model = model()
         let outlook = installed("com.microsoft.Outlook")
         XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft", "sorted there by its kind")
-        model.setShape(.chat, for: "com.microsoft.Outlook", in: "bottomLeft")
+        model.setAppSize(.extraSmall, for: "com.microsoft.Outlook", in: "bottomLeft")
         XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.last,
-                       ZoneApp(bundleIdentifier: "com.microsoft.Outlook", shape: .chat))
+                       ZoneApp(bundleIdentifier: "com.microsoft.Outlook", size: .extraSmall))
         XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]), [], "now listed")
 
         model.setRole(.main, for: "com.example.thing", in: "middle")
@@ -494,18 +494,18 @@ final class ZoneEditorModelTests: XCTestCase {
 
         // The usual size or role of an app that is not listed lists nothing.
         let before = model.setup
-        model.setShape(nil, for: "com.example.unlisted", in: "middle")
+        model.setAppSize(nil, for: "com.example.unlisted", in: "middle")
         model.setRole(nil, for: "com.example.unlisted", in: "middle")
         XCTAssertEqual(model.setup, before)
     }
 
     func testARoleOnAnAppListedInAnotherZoneListsItHereOnly() {
         var model = model()
-        model.setShape(.threePanes, for: "com.apple.Notes", in: "bottomLeft")
+        model.setAppSize(.medium, for: "com.apple.Notes", in: "bottomLeft")
         model.setRole(.around, for: "com.apple.Notes", in: "middle")
         XCTAssertFalse(model.setup.zone(id: "bottomLeft")!.apps.contains { $0.bundleIdentifier == "com.apple.Notes" })
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps.last,
-                       ZoneApp(bundleIdentifier: "com.apple.Notes", role: .around, shape: .threePanes),
+                       ZoneApp(bundleIdentifier: "com.apple.Notes", role: .around, size: .medium),
                        "it keeps the size it had")
     }
 
@@ -675,8 +675,9 @@ final class ZoneEditorModelTests: XCTestCase {
     // MARK: The words
 
     func testTheWordsAreThoseOfTheDesign() {
-        XCTAssertEqual(AppShape.allCases.map(\.title), ["Tall and narrow", "Wide, with sidebars", "Chat",
-            "Music and video", "Web page", "Large document"])
+        XCTAssertEqual(ZoneWindowSize.allCases.map(\.title), ["Extra small", "Small", "Medium", "Large", "Extra large"])
+        XCTAssertEqual(ZoneWindowSize.usualTitle, "Usual")
+        XCTAssertEqual(AppRole.allCases.map(\.title), ["Main", "Around"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
                        ["Steps into the corner", "Diamond", "Diagonal", "Main and around"])
         XCTAssertEqual(ZoneRoom.allCases.map(\.title),
@@ -687,7 +688,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(ZoneAnchor.gridOrder.count, 9)
         XCTAssertEqual(Set(ZoneAnchor.gridOrder), Set(ZoneAnchor.allCases))
         let words = ["hull", "satellite", "region", "category", "bundle", "boat", "star"]
-        let text = AppShape.allCases.map(\.title) + ZoneLayoutKind.allCases.flatMap { [$0.title, $0.detail] }
+        let text = ZoneWindowSize.allCases.map(\.title) + AppRole.allCases.flatMap { [$0.title, $0.detail] } + ZoneLayoutKind.allCases.flatMap { [$0.title, $0.detail] }
         for string in text {
             for word in words { XCTAssertFalse(string.lowercased().contains(word), "\(string): \(word)") }
         }

@@ -247,9 +247,9 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The size of an app's windows: nil is the app's usual size. An app that is not listed in the
     /// zone is listed at the end first, unless the size is nil.
-    public mutating func setShape(_ shape: AppShape?, for bundleIdentifier: String, in id: Zone.ID) {
-        guard listsForChange(bundleIdentifier, in: id, isUsual: shape == nil) else { return }
-        editApp(bundleIdentifier, in: id) { $0.shape = shape }
+    public mutating func setAppSize(_ size: ZoneWindowSize?, for bundleIdentifier: String, in id: Zone.ID) {
+        guard listsForChange(bundleIdentifier, in: id, isUsual: size == nil) else { return }
+        editApp(bundleIdentifier, in: id) { $0.size = size }
     }
 
     /// Whether the app is listed in the zone now, listing it first when it is not and the change is
@@ -312,8 +312,83 @@ public struct ZoneEditorModel: Equatable, Sendable {
         let listed = setup.zone(id: id)?.apps.first { Self.same($0.bundleIdentifier, bundleIdentifier) }
         if let role = listed?.role { return role }
         guard let info else { return .around }
-        let shape = listed?.shape ?? AppProfiles.shape(for: info)
-        return shape == .document && !AppProfiles.isNeverHull(info) ? .main : .around
+        return AppProfiles.shape(for: info) == .document && !AppProfiles.isNeverHull(info) ? .main : .around
+    }
+
+    // MARK: The two columns of a Main and around zone
+
+    /// The apps of a Main and around zone in its two columns. Each column lists the placed apps
+    /// first, in their order (the order is the priority), then the apps that go there by themselves
+    /// and were never placed, by name. `placedMain` and `placedAround` count the placed rows.
+    public struct Columns: Equatable, Sendable {
+        public var main: [String]
+        public var around: [String]
+        public var placedMain: Int
+        public var placedAround: Int
+
+        public func rows(_ role: AppRole) -> [String] { role == .main ? main : around }
+        public func placed(_ role: AppRole) -> Int { role == .main ? placedMain : placedAround }
+    }
+
+    /// The columns of a zone. A listed app is placed, in the column of its role (`role(of:)`), in
+    /// the order of the zone's list. The apps that sort to the zone by themselves follow, in the
+    /// column of the role that they have now.
+    public func columns(in id: Zone.ID, installed: [InstalledApp]) -> Columns {
+        let info = Dictionary(installed.map { ($0.id.lowercased(), $0.info) }, uniquingKeysWith: { first, _ in first })
+        var result = Columns(main: [], around: [], placedMain: 0, placedAround: 0)
+        for app in setup.zone(id: id)?.apps ?? [] {
+            switch role(of: app.bundleIdentifier, in: id, info: info[app.bundleIdentifier.lowercased()]) {
+            case .main: result.main.append(app.bundleIdentifier); result.placedMain += 1
+            case .around: result.around.append(app.bundleIdentifier); result.placedAround += 1
+            }
+        }
+        for app in automaticApps(in: id, installed: installed) {
+            switch role(of: app.id, in: id, info: app.info) {
+            case .main: result.main.append(app.id)
+            case .around: result.around.append(app.id)
+            }
+        }
+        return result
+    }
+
+    /// A drag in the columns: the app goes into the column of `role`, before the row at
+    /// `destination` (a row number in that column as it is before the move, as `moveAppRow` has
+    /// it; the count of rows puts it at the end). It is placed, with that role: it is listed in
+    /// this zone, and the list keeps the order of each column, so its place is after the placed
+    /// apps of the column that are above the drop point. Only placed rows count: a drop among the
+    /// apps that were never placed puts it after the last placed one. A drop that leaves the
+    /// row where it is, in its own column, changes nothing, so a click and drag never places an app.
+    public mutating func moveAppToColumn(_ bundleIdentifier: String, role: AppRole, before destination: Int,
+                                         in id: Zone.ID, installed: [InstalledApp]) {
+        let before = columns(in: id, installed: installed)
+        let rows = before.rows(role)
+        if let source = rows.firstIndex(where: { Self.same($0, bundleIdentifier) }),
+           destination == source || destination == source + 1 { return }
+        guard setup.zone(id: id) != nil, !bundleIdentifier.isEmpty else { return }
+        // The placed apps of the column that stay above the drop point, by their place in the list.
+        let placed = Array(rows.prefix(before.placed(role)))
+        let above = placed.enumerated().filter { $0.offset < destination && !Self.same($0.element, bundleIdentifier) }
+            .map(\.element)
+        let others = placed.filter { !Self.same($0, bundleIdentifier) }
+        // Take the app out of every list (it keeps its size), then list it again.
+        var entry = ZoneApp(bundleIdentifier: bundleIdentifier)
+        for zone in setup.zones.indices {
+            if let found = setup.zones[zone].apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) }) { entry = found }
+            setup.zones[zone].apps.removeAll { Self.same($0.bundleIdentifier, bundleIdentifier) }
+        }
+        entry.role = role
+        edit(id) { zone in
+            let index: Int
+            if let last = above.last, let at = zone.apps.firstIndex(where: { Self.same($0.bundleIdentifier, last) }) {
+                index = at + 1
+            } else if above.isEmpty, let first = others.first,
+                      let at = zone.apps.firstIndex(where: { Self.same($0.bundleIdentifier, first) }) {
+                index = at
+            } else {
+                index = zone.apps.count
+            }
+            zone.apps.insert(entry, at: index)
+        }
     }
 
     // MARK: Helpers

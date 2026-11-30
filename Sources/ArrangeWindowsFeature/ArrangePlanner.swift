@@ -31,14 +31,13 @@ public struct PlanApp: Sendable, Equatable {
     }
 
     /// The app's facts on a screen whose usable area has the size `screen`. Its role is the one
-    /// listed for it, else main when its shape (listed or its own) is a document's.
+    /// listed for it, else main when its own shape is a document's.
     public init(info: AppInfo, zones: AppZones, screen: CGSize) {
         let listing = zones.listing(for: info)
         let zone = zones.setup.zones[listing?.zone ?? zones.zoneIndex(for: info)]
-        let chosenShape = listing?.app.shape
-        let isMain = listing?.app.role.map { $0 == .main } ?? ((chosenShape ?? AppProfiles.shape(for: info)) == .document)
+        let isMain = listing?.app.role.map { $0 == .main } ?? (AppProfiles.shape(for: info) == .document)
         self.init(zone: zone.id,
-                  size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, shape: chosenShape, screen: screen),
+                  size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, chosen: listing?.app.size, screen: screen),
                   rank: listing?.rank,
                   neverHull: AppProfiles.isNeverHull(info) || listing?.app.role == .around,
                   least: AppProfiles.leastSize(for: info), isHull: isMain,
@@ -231,7 +230,12 @@ public enum ArrangePlanner {
         // With one hull, the hull is on the left and the other apps on the right.
         let front = { (a: Int, b: Int) in entries[a].depth < entries[b].depth }
         let hullApps = entries.indices.filter { entries[$0].app.isHull }.sorted(by: front)
-        let otherApps = entries.indices.filter { !entries[$0].app.isHull }.sorted(by: front)
+        // The list's order first (the first listed app is the first around window), then the order
+        // front to back: two middles share the around apps in turn in that order.
+        let otherApps = entries.indices.filter { !entries[$0].app.isHull }.sorted {
+            let a = entries[$0].app.rank ?? .max, b = entries[$1].app.rank ?? .max
+            return a != b ? a < b : front($0, $1)
+        }
         let middles: [(group: [Int], area: CGRect)]
         if split, hullApps.count >= 2 {
             // `min` keeps the first of equal ones, so the hull in front among the first listed.

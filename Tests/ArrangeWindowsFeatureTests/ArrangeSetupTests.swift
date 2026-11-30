@@ -211,7 +211,7 @@ final class ArrangeSetupTests: XCTestCase {
         setup.zones[0].room = .leftHalf
         setup.zones[0].spacing = .wide
         setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.6))
-        setup.zones[4].apps.append(ZoneApp(bundleIdentifier: "com.example.app", role: .around, shape: .chat))
+        setup.zones[4].apps.append(ZoneApp(bundleIdentifier: "com.example.app", role: .around, size: .extraSmall))
         for value in [ArrangeSetup.standard, setup] {
             let data = try JSONEncoder().encode(value)
             XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), value)

@@ -4,25 +4,20 @@ import Foundation
 // The words the Zones window shows, in plain language: no engine names (hull, satellite,
 // category, bundle). One word for one item, as in the design's naming table.
 
-extension AppShape {
-    /// The name in the size menu of a listed app.
-    public var title: String {
-        switch self {
-        case .tallList: "Tall and narrow"
-        case .threePanes: "Wide, with sidebars"
-        case .chat: "Chat"
-        case .player: "Music and video"
-        case .browser: "Web page"
-        case .document: "Large document"
-        }
-    }
-}
-
 extension AppRole {
+    /// The heading of the column.
     public var title: String {
         switch self {
         case .main: "Main"
         case .around: "Around"
+        }
+    }
+
+    /// The line under the heading.
+    public var detail: String {
+        switch self {
+        case .main: "Large, in the centre"
+        case .around: "Round the main windows, in this order"
         }
     }
 }
@@ -72,6 +67,7 @@ extension ZoneSpacing {
 }
 
 extension ZoneWindowSize {
+    /// The name in the size menu of an app's row. The app's own size is "Usual" (`usualTitle`).
     public var title: String {
         switch self {
         case .extraSmall: "Extra small"
@@ -81,6 +77,11 @@ extension ZoneWindowSize {
         case .extraLarge: "Extra large"
         }
     }
+}
+
+extension ZoneWindowSize {
+    /// The menu entry for the app's own size.
+    public static let usualTitle = "Usual"
 }
 
 /// The choices in the Layout menu. A zone's `ZoneLayout` holds the values of Main and around,
