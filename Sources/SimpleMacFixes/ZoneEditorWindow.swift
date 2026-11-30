@@ -8,8 +8,8 @@ import SwiftUI
 @MainActor
 final class ZoneEditorWindowController {
     static let zoneKey = "zoneEditorZone"
-    static let defaultSize = CGSize(width: 1320, height: 820)
-    static let leastSize = CGSize(width: 1120, height: 720)
+    static let defaultSize = CGSize(width: 1320, height: 850)
+    static let leastSize = CGSize(width: 1120, height: 760)
 
     private let features: FeatureController
     private let defaults: UserDefaults

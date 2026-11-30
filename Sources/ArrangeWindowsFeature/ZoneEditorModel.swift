@@ -275,29 +275,63 @@ public struct ZoneEditorModel: Equatable, Sendable {
         setup.zone(id: zoneID(for: app))?.name ?? ""
     }
 
-    /// The installed apps that this zone gets by sorting, because no list names them, by name.
-    /// Their rows follow the listed apps in one plain list (`appIdentifiers`).
-    public func automaticApps(in id: Zone.ID, installed: [InstalledApp]) -> [InstalledApp] {
+    /// The installed apps that this zone gets by sorting, because no list names them. Their rows
+    /// follow the listed apps in one plain list (`appIdentifiers`). The apps with a window open now
+    /// come first, in the order of the live preview (`openRanks`, `ordered`), then the others by name.
+    public func automaticApps(in id: Zone.ID, installed: [InstalledApp],
+                              openRanks: [String: Int] = [:]) -> [InstalledApp] {
         let zones = AppZones(setup: setup)
-        return installed
+        let byName = installed
             .filter { app in zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return Self.ordered(byName, openRanks: openRanks)
+    }
+
+    /// The open apps of a zone and their place in the live preview's order for it: the number of
+    /// the app's first window in the plan (Main 1, Around 2, or 1, 2, 3 in the other layouts), read
+    /// from the same plan as the preview (`LiveSample`) on the same screen. Keys are lowercased
+    /// bundle identifiers. An app with no window in the zone has no rank.
+    public func openRanks(in id: Zone.ID, windows: [OpenWindow], screen: CGRect) -> [String: Int] {
+        guard !windows.isEmpty else { return [:] }
+        let sample = LiveSample.make(setup: setup, screen: screen, windows: windows)
+        var ranks: [String: Int] = [:]
+        for item in sample.blocks.first(where: { $0.zone.id == id })?.items ?? [] where !item.isSample {
+            guard let bundle = item.bundleIdentifier?.lowercased() else { continue }
+            ranks[bundle] = min(ranks[bundle] ?? .max, item.label.number)
+        }
+        return ranks
+    }
+
+    /// Apps given by name, with the ones that have a rank first, by rank, and the rest after them
+    /// in the order they came in (by name). Two apps with one rank keep their order.
+    public static func ordered(_ apps: [InstalledApp], openRanks: [String: Int]) -> [InstalledApp] {
+        guard !openRanks.isEmpty else { return apps }
+        let ranked = apps.enumerated().compactMap { index, app in
+            openRanks[app.id.lowercased()].map { (rank: $0, index: index, app: app) }
+        }
+        .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
+        return ranked.map(\.app) + apps.filter { openRanks[$0.id.lowercased()] == nil }
     }
 
     // MARK: The list of apps
 
-    /// Every app of a zone, as the one list of the Zones window shows them: the listed apps in
-    /// their order, then the apps that go there by themselves, by name.
-    public func appIdentifiers(in id: Zone.ID, installed: [InstalledApp]) -> [String] {
-        (setup.zone(id: id)?.apps.map(\.bundleIdentifier) ?? []) + automaticApps(in: id, installed: installed).map(\.id)
+    /// Every app of a zone, as the one list of the Zones window shows them, in three groups with
+    /// no headings: the placed (listed) apps in their order, then the apps with a window open now
+    /// in the preview's order (`openRanks`), then all the others by name. A placed app that is
+    /// open stays in the first group only.
+    public func appIdentifiers(in id: Zone.ID, installed: [InstalledApp],
+                               openRanks: [String: Int] = [:]) -> [String] {
+        (setup.zone(id: id)?.apps.map(\.bundleIdentifier) ?? [])
+            + automaticApps(in: id, installed: installed, openRanks: openRanks).map(\.id)
     }
 
     /// A drag in that list: the row at `source` goes before the row at `destination` (a row
     /// number in the list as it is before the move, as `moveZones` has it). The app is listed in
     /// this zone, at the place that counts only the listed apps above the drop point. A drop that
     /// leaves the row where it is changes nothing, so a plain click and drag never lists an app.
-    public mutating func moveAppRow(from source: Int, to destination: Int, in id: Zone.ID, installed: [InstalledApp]) {
-        let rows = appIdentifiers(in: id, installed: installed)
+    public mutating func moveAppRow(from source: Int, to destination: Int, in id: Zone.ID, installed: [InstalledApp],
+                                    openRanks: [String: Int] = [:]) {
+        let rows = appIdentifiers(in: id, installed: installed, openRanks: openRanks)
         guard let zone = setup.zone(id: id), rows.indices.contains(source),
               destination != source, destination != source + 1 else { return }
         let listed = zone.apps.count
@@ -332,8 +366,9 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The columns of a zone. A listed app is placed, in the column of its role (`role(of:)`), in
     /// the order of the zone's list. The apps that sort to the zone by themselves follow, in the
-    /// column of the role that they have now.
-    public func columns(in id: Zone.ID, installed: [InstalledApp]) -> Columns {
+    /// column of the role that they have now: first those with a window open now, in the preview's
+    /// order (`openRanks`), then the others by name.
+    public func columns(in id: Zone.ID, installed: [InstalledApp], openRanks: [String: Int] = [:]) -> Columns {
         let info = Dictionary(installed.map { ($0.id.lowercased(), $0.info) }, uniquingKeysWith: { first, _ in first })
         var result = Columns(main: [], around: [], placedMain: 0, placedAround: 0)
         for app in setup.zone(id: id)?.apps ?? [] {
@@ -342,7 +377,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
             case .around: result.around.append(app.bundleIdentifier); result.placedAround += 1
             }
         }
-        for app in automaticApps(in: id, installed: installed) {
+        for app in automaticApps(in: id, installed: installed, openRanks: openRanks) {
             switch role(of: app.id, in: id, info: app.info) {
             case .main: result.main.append(app.id)
             case .around: result.around.append(app.id)
@@ -359,8 +394,8 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// apps that were never placed puts it after the last placed one. A drop that leaves the
     /// row where it is, in its own column, changes nothing, so a click and drag never places an app.
     public mutating func moveAppToColumn(_ bundleIdentifier: String, role: AppRole, before destination: Int,
-                                         in id: Zone.ID, installed: [InstalledApp]) {
-        let before = columns(in: id, installed: installed)
+                                         in id: Zone.ID, installed: [InstalledApp], openRanks: [String: Int] = [:]) {
+        let before = columns(in: id, installed: installed, openRanks: openRanks)
         let rows = before.rows(role)
         if let source = rows.firstIndex(where: { Self.same($0, bundleIdentifier) }),
            destination == source || destination == source + 1 { return }

@@ -13,8 +13,11 @@ final class OpenWindowsSource: ObservableObject {
     private var infos: [String: AppInfo] = [:]
     private var browsers: (set: Set<String>, readAt: Date)?
 
-    /// Reads the list again. The view changes only when the list did.
+    /// Reads the list again. The view changes only when the list did. While a mouse button is down
+    /// (a drag of an app row) it reads nothing, so the rows do not move under the pointer: the
+    /// next read after the release shows any change.
     func read() {
+        guard NSEvent.pressedMouseButtons == 0 else { return }
         let fresh = readWindows()
         if fresh != windows { windows = fresh }
     }
