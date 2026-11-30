@@ -158,3 +158,27 @@ final class OpenAppOrderTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "bottomRight")?.apps.first?.bundleIdentifier, "com.example.chatc")
     }
 }
+
+/// The apps that are not placed and not open come by the date the person last opened them.
+final class RecentUseOrderTests: XCTestCase {
+    private typealias S = Sample
+
+    func testAppsOpenedMostRecentlyComeFirstAndAppsWithNoRecordComeLastByName() {
+        let now = Date()
+        let apps = [InstalledApp(name: "Claude", info: S.claude, lastUsed: now.addingTimeInterval(-86_400)),
+                    InstalledApp(name: "Finder", info: S.finder, lastUsed: now),
+                    InstalledApp(name: "Zebra", info: S.unknown),
+                    InstalledApp(name: "Other", info: S.other)]
+        let model = ZoneEditorModel(setup: .standard, selectedID: "middle")
+        XCTAssertEqual(model.columns(in: "middle", installed: apps).around,
+                       ["com.apple.finder", "com.anthropic.claudefordesktop", "com.example.other", "com.example.unknown"])
+    }
+
+    func testAnOpenAppStillComesBeforeAnAppOpenedMoreRecently() {
+        let apps = [InstalledApp(name: "Claude", info: S.claude, lastUsed: .distantPast),
+                    InstalledApp(name: "Finder", info: S.finder, lastUsed: Date())]
+        let ranks = ["com.anthropic.claudefordesktop": 1]
+        XCTAssertEqual(ZoneEditorModel.ordered(apps.sorted(by: InstalledApp.byRecentUse), openRanks: ranks).map(\.name),
+                       ["Claude", "Finder"])
+    }
+}

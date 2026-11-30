@@ -286,14 +286,14 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The installed apps that this zone gets by sorting, because no list names them. Their rows
     /// follow the listed apps in one plain list (`appIdentifiers`). The apps with a window open now
-    /// come first, in the order of the live preview (`openRanks`, `ordered`), then the others by name.
+    /// come first, in the order of the live preview (`openRanks`, `ordered`), then the others, opened most recently first (`InstalledApp.byRecentUse`).
     public func automaticApps(in id: Zone.ID, installed: [InstalledApp],
                               openRanks: [String: Int] = [:]) -> [InstalledApp] {
         let zones = AppZones(setup: setup)
-        let byName = installed
+        let byUse = installed
             .filter { app in zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return Self.ordered(byName, openRanks: openRanks)
+            .sorted(by: InstalledApp.byRecentUse)
+        return Self.ordered(byUse, openRanks: openRanks)
     }
 
     /// The open apps of a zone and their place in the live preview's order for it: the number of
@@ -311,8 +311,8 @@ public struct ZoneEditorModel: Equatable, Sendable {
         return ranks
     }
 
-    /// Apps given by name, with the ones that have a rank first, by rank, and the rest after them
-    /// in the order they came in (by name). Two apps with one rank keep their order.
+    /// Apps given in their usual order, with the ones that have a rank first, by rank, and the rest after them
+    /// in the order they came in (by recent use). Two apps with one rank keep their order.
     public static func ordered(_ apps: [InstalledApp], openRanks: [String: Int]) -> [InstalledApp] {
         guard !openRanks.isEmpty else { return apps }
         let ranked = apps.enumerated().compactMap { index, app in
@@ -326,7 +326,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// Every app of a zone, as the one list of the Zones window shows them, in three groups with
     /// no headings: the placed (listed) apps in their order, then the apps with a window open now
-    /// in the preview's order (`openRanks`), then all the others by name. A placed app that is
+    /// in the preview's order (`openRanks`), then all the others by recent use. A placed app that is
     /// open stays in the first group only.
     public func appIdentifiers(in id: Zone.ID, installed: [InstalledApp],
                                openRanks: [String: Int] = [:]) -> [String] {
@@ -362,7 +362,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The apps of a Main and around zone in its two columns. Each column lists the placed apps
     /// first, in their order (the order is the priority), then the apps that go there by themselves
-    /// and were never placed, by name. `placedMain` and `placedAround` count the placed rows.
+    /// and were never placed, by recent use. `placedMain` and `placedAround` count the placed rows.
     public struct Columns: Equatable, Sendable {
         public var main: [String]
         public var around: [String]
@@ -376,7 +376,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// The columns of a zone. A listed app is placed, in the column of its role (`role(of:)`), in
     /// the order of the zone's list. The apps that sort to the zone by themselves follow, in the
     /// column of the role that they have now: first those with a window open now, in the preview's
-    /// order (`openRanks`), then the others by name.
+    /// order (`openRanks`), then the others by recent use.
     public func columns(in id: Zone.ID, installed: [InstalledApp], openRanks: [String: Int] = [:]) -> Columns {
         let info = Dictionary(installed.map { ($0.id.lowercased(), $0.info) }, uniquingKeysWith: { first, _ in first })
         var result = Columns(main: [], around: [], placedMain: 0, placedAround: 0)
