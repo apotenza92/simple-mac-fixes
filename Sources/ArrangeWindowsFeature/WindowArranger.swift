@@ -4,7 +4,7 @@ import ApplicationServices
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
-/// Moves and sizes the windows on the main screen into their regions. Runs on demand,
+/// Moves and sizes the windows on each screen into their zones. Runs on demand,
 /// from the arrange link or the button in Settings, never by itself.
 public final class WindowArranger: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SimpleMacFixes.ArrangeWindows", qos: .userInitiated)
@@ -65,15 +65,16 @@ public final class WindowArranger: @unchecked Sendable {
     }
 
     /// Arranges the windows of every app that shows in the Dock and is not hidden, on each
-    /// screen by itself (the user's request): each screen has its own corners and middle, and
-    /// window sizes from its own size. Windows that are minimized or in full screen stay as they are.
+    /// screen by itself (the user's request): each screen gets every zone of `setup` in its own
+    /// usable area, and window sizes from its own size. Windows that are minimized or in full screen stay as they are.
     /// `gap` is the space between the windows and the edges of the screen, in points.
     /// `fromThisApp`: asked from this app's own window (Settings), which then stays in front.
     @MainActor
-    public func arrange(regions: AppRegions, gap: CGFloat, fromThisApp: Bool = false) {
+    public func arrange(setup: ArrangeSetup, gap: CGFloat, fromThisApp: Bool = false) {
         let startedAt = Date()
         guard AXIsProcessTrusted(), let main = NSScreen.screens.first else { return }
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let zones = AppZones(setup: setup)
         let browsers = Self.browsers()
         let running = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != ownPID }
@@ -85,13 +86,8 @@ public final class WindowArranger: @unchecked Sendable {
             // The menu bar from AppKit; the Dock read from the Dock itself, so the person's own
             // Dock settings (auto-hide, size, edge) count at once, on the screen that has it.
             let area = DockSpace.usableArea(of: bounds, menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY)
-            let apps = running.map { app, info -> RunningApp in
-                let region = regions.region(for: info)
-                return RunningApp(pid: app.processIdentifier, region: region,
-                                  size: AppProfiles.size(for: info, in: region, screen: area.size),
-                                  rank: regions.rank(for: info), neverHull: AppProfiles.isNeverHull(info),
-                                  least: AppProfiles.leastSize(for: info),
-                                  isHull: AppProfiles.isHull(info), rightHull: AppProfiles.isRightHull(info))
+            let apps = running.map { app, info in
+                RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size))
             }
             return (bounds, area, apps)
         }
@@ -120,7 +116,7 @@ public final class WindowArranger: @unchecked Sendable {
             // The screens at the same time, each with its own layout and fix-ups.
             DispatchQueue.concurrentPerform(iterations: screens.count) { index in
                 let screen = screens[index]
-                Self.arrange(apps: screen.apps, area: screen.area, gap: gap, screenBounds: screen.bounds,
+                Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, gap: gap, screenBounds: screen.bounds,
                              electron: electron, run: run, focus: Focus(app: front, window: focused),
                              startedAt: startedAt)
             }
@@ -129,13 +125,7 @@ public final class WindowArranger: @unchecked Sendable {
 
     private struct RunningApp {
         let pid: pid_t
-        let region: WindowRegion
-        let size: CGSize
-        let rank: Int?
-        let neverHull: Bool
-        let least: CGSize?
-        let isHull: Bool
-        let rightHull: Bool
+        let facts: PlanApp
     }
 
     private struct Window {
@@ -146,14 +136,10 @@ public final class WindowArranger: @unchecked Sendable {
         let depth: Int
     }
 
-    private struct Entry {
+    /// A window and the size that was asked for it (its app's size), for the fix-ups.
+    private struct Asked {
         let window: Window
         let size: CGSize
-        let rank: Int?
-        let neverHull: Bool
-        let least: CGSize?
-        let isHull: Bool
-        let rightHull: Bool
     }
 
     /// The app and window in use when the arrange started.
@@ -174,184 +160,33 @@ public final class WindowArranger: @unchecked Sendable {
         }
     }
 
-    private static func arrange(apps: [RunningApp], area: CGRect, gap: CGFloat, screenBounds: CGRect,
+    private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, gap: CGFloat, screenBounds: CGRect,
                                 electron: Set<pid_t>, run: Int, focus: Focus, again: Bool = true,
                                 startedAt: Date = Date()) {
         let timing = Timing(start: startedAt)
         timing.mark("prepare")
         let depths = Self.depths()
-        var byRegion: [WindowRegion: [Entry]] = [:]
-        for app in apps {
-            byRegion[app.region, default: []] += windows(of: app.pid, on: screenBounds, depths: depths)
-                .map { Entry(window: $0, size: app.size, rank: app.rank, neverHull: app.neverHull, least: app.least, isHull: app.isHull,
-                                  rightHull: app.rightHull) }
-        }
-        timing.mark("read windows")
-        var targets: [(element: AXUIElement, frame: CGRect, corner: WindowLayout.Corner, region: WindowRegion)] = []
-        var protected: [CGRect] = []
-        // Back to front, per region, for raising at the end.
-        var raiseOrder: [WindowRegion: [Window]] = [:]
         // Speed first, at the user's request: windows move at once to their app's size, or to
         // the size the window kept for that request before (`keptSizes`: WhatsApp keeps 800 × 600,
         // Reeder a height its content needs). Sizes are learnt after the move (`followUp`).
-        let all = byRegion.values.flatMap { $0 }
-        var kept: [ObjectIdentifier: CGSize] = [:]
-        let now = Date()
-        let known = Self.knownSizes(since: now.addingTimeInterval(-300))
-        for entry in all {
-            kept[ObjectIdentifier(entry.window.element)] = keptKey(entry).flatMap { known[$0] } ?? entry.size
-        }
-
-        for (region, entries) in byRegion {
-            let sizes = entries.map { entry -> CGSize in
-                kept[ObjectIdentifier(entry.window.element)] ?? entry.size
-            }
-            if region == .middle {
-                // An ultrawide has room for two middles (the user's idea), each with its own star.
-                // With two hulls or more, hull 1 goes to the right middle (the user's choice), so
-                // both show in full: T3 Code's window in front, else the hull in front. The other
-                // hulls stack in the left middle. The other middle apps go to the two middles in
-                // turn, hull 1 first.
-                // With one hull, the hull is on the left and the other middle apps on the right.
-                let front = { (a: Int, b: Int) in entries[a].window.depth < entries[b].window.depth }
-                let hullApps = entries.indices.filter { entries[$0].isHull }.sorted(by: front)
-                let otherApps = entries.indices.filter { !entries[$0].isHull }.sorted(by: front)
-                let middles: [(group: [Int], area: CGRect)]
-                if WindowLayout.hasTwoMiddles(area), hullApps.count >= 2 {
-                    let rightHull = hullApps.first { entries[$0].rightHull } ?? hullApps[0]
-                    var left = hullApps.filter { $0 != rightHull }, right = [rightHull]
-                    var toLeft = false
-                    for index in otherApps {
-                        if toLeft { left.append(index) } else { right.append(index) }
-                        toLeft.toggle()
-                    }
-                    middles = [(left, WindowLayout.middleArea(0, of: area)),
-                               (right, WindowLayout.middleArea(1, of: area))]
-                } else if WindowLayout.hasTwoMiddles(area), !hullApps.isEmpty, !otherApps.isEmpty {
-                    middles = [(hullApps, WindowLayout.middleArea(0, of: area)),
-                               (otherApps, WindowLayout.middleArea(1, of: area))]
-                } else {
-                    middles = [(Array(entries.indices), area)]
-                }
-                // Two hulls side by side (an ultrawide) line up at the top (the user's choice).
-                // When a star cannot move that far, the right hull is the higher one.
-                var firstHull: (top: CGFloat, targets: Range<Int>, bounds: CGRect)?
-                for (middle, (group, middleArea)) in middles.enumerated() {
-                    // The large work apps (T3 Code, Butter Paper, Word…) are hulls, stacked from top to
-                    // bottom in the centre; with none, the window in front is the hull. An app with
-                    // a place of its own round the hull (Finder) is never the hull (the user's
-                    // request). With only such apps, the star goes round an empty hull.
-                    var hulls = group.filter { entries[$0].isHull }
-                    if hulls.isEmpty, let front = group.filter({ !entries[$0].neverHull })
-                        .min(by: { entries[$0].window.depth < entries[$1].window.depth }) {
-                        hulls = [front]
-                    }
-                    let others = group.filter { !hulls.contains($0) }
-                    let satellite = others.map { sizes[$0] }.reduce(CGSize.zero) {
-                        CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
-                    }
-                    let hullSize = hulls.isEmpty
-                        ? CGSize(width: satellite.width / WindowLayout.satelliteShare,
-                                 height: satellite.height / WindowLayout.satelliteShare)
-                        : hulls.map { sizes[$0] }.reduce(CGSize.zero) {
-                            CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
-                        }
-                    // The star keeps room only for the places that windows fill (room for empty
-                    // places made the whole star smaller).
-                    let cycle = WindowLayout.places(hulls: hulls.count)
-                    var star = WindowLayout.star(hull: WindowLayout.stackSize(of: hullSize, count: hulls.count),
-                                                 satellite: satellite, count: others.count, in: middleArea,
-                                                 gap: gap, places: cycle, screen: area.size)
-                    let inner = area.insetBy(dx: gap, dy: gap)
-                    let bounds = star.satellites.map(\.frame).reduce(star.hull) { $0.union($1) }
-                    if middle == 1, let first = firstHull, !hulls.isEmpty, group.contains(where: { entries[$0].isHull }) {
-                        // Move this star up or down to the first hull's top, as far as the screen lets it.
-                        let wanted = first.top - star.hull.minY
-                        let dy = min(max(wanted, inner.minY - bounds.minY), inner.maxY - bounds.maxY)
-                        star = WindowLayout.Star(hull: star.hull.offsetBy(dx: 0, dy: dy),
-                                                 satellites: star.satellites.map {
-                                                     WindowLayout.Slot(frame: $0.frame.offsetBy(dx: 0, dy: dy), freeCorner: $0.freeCorner,
-                                                                       freeArea: $0.freeArea.offsetBy(dx: 0, dy: dy))
-                                                 },
-                                                 places: star.places)
-                        // Still lower than the first hull: move the first star down to it, as far
-                        // as it can go, so the right hull is not the lower one.
-                        let lower = star.hull.minY - first.top
-                        if lower > 0 {
-                            let down = min(lower, inner.maxY - first.bounds.maxY)
-                            for i in first.targets {
-                                targets[i].frame = targets[i].frame.offsetBy(dx: 0, dy: max(0, down))
-                            }
-                        }
-                    }
-                    let targetsStart = targets.count
-                    // A staircase of title bars: the hull at the back goes at the top, each one
-                    // further in front a step lower, so every hull shows its top strip. T3 Code is
-                    // the primary hull (the user's choice): lowest, in front, in full.
-                    let stack = WindowLayout.stack(count: hulls.count, in: star.hull)
-                    let backFirst = hulls.sorted {
-                        entries[$0].rightHull != entries[$1].rightHull
-                            ? entries[$1].rightHull
-                            : entries[$0].window.depth > entries[$1].window.depth
-                    }
-                    for (position, index) in backFirst.enumerated() {
-                        targets.append((entries[index].window.element, stack[position].frame, .topLeft, region))
-                    }
-                    // Every app, Finder too, fills the places in their order (the user's choice).
-                    var slotFor: [Int: Int] = [:]
-                    let rest = Array(others.indices)
-                    let fillOrder = Array(star.satellites.indices.prefix(rest.count))
-                    let order = WindowLayout.order(ranks: rest.map { entries[others[$0]].rank },
-                                                   current: rest.map { entries[others[$0]].window.frame },
-                                                   sizes: rest.map { _ in star.satellites.first?.frame.size ?? satellite },
-                                                   slots: star.satellites, fillOrder: fillOrder)
-                    for (offset, position) in rest.enumerated() { slotFor[position] = order[offset] }
-                    for (position, index) in others.enumerated() {
-                        guard let slotIndex = slotFor[position] else { continue }
-                        let slot = star.satellites[slotIndex]
-                        targets.append((entries[index].window.element,
-                                        grown(slot, to: [entries[index].least, keptKey(entries[index]).flatMap { known[$0] }],
-                                              in: area.insetBy(dx: gap, dy: gap)),
-                                        slot.freeCorner, region))
-                    }
-                    if middle == 0 {
-                        firstHull = (star.hull.minY, targetsStart..<targets.count, bounds)
-                    }
-                    // The order front to back of the hulls stays as it was, in front of the others.
-                    raiseOrder[region, default: []] += others.map { entries[$0].window }
-                        + backFirst.map { entries[$0].window }
-                }
-                continue
-            }
-            let largest = sizes.reduce(CGSize.zero) {
-                CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
-            }
-            let slots = WindowLayout.slots(count: entries.count, size: largest, region: region, in: area, gap: gap)
-            // The first app in the region's order goes lowest, each next one a step up.
-            let lowestFirst = slots.indices.sorted { slots[$0].frame.maxY > slots[$1].frame.maxY }
-            let assignment = WindowLayout.order(ranks: entries.map(\.rank), current: entries.map(\.window.frame),
-                                                sizes: sizes, slots: slots, fillOrder: lowestFirst)
-            for (index, entry) in entries.enumerated() {
-                let slot = slots[assignment[index]]
-                targets.append((entry.window.element, WindowLayout.frame(of: sizes[index], in: slot),
-                                slot.freeCorner, region))
-                if region.isPriority { protected.append(slot.freeArea) }
-            }
-            // Apps with no place first (at the back), then the last in the order, so the first
-            // ends in front. With no order at all, the order front to back stays as it was.
-            if entries.contains(where: { $0.rank != nil }) {
-                raiseOrder[region] = entries.indices
-                    .sorted { (entries[$0].rank ?? .max, entries[$0].window.depth) > (entries[$1].rank ?? .max, entries[$1].window.depth) }
-                    .map { entries[$0].window }
+        let known = Self.knownSizes(since: Date().addingTimeInterval(-300))
+        var found: [Window] = []
+        var entries: [PlanEntry] = []
+        var requested: [ObjectIdentifier: Asked] = [:]
+        for app in apps {
+            for window in windows(of: app.pid, on: screenBounds, depths: depths) {
+                found.append(window)
+                entries.append(PlanEntry(id: found.count - 1, frame: window.frame, depth: window.depth,
+                                         keptSize: keptKey(window, size: app.facts.size).flatMap { known[$0] },
+                                         app: app.facts))
+                requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size)
             }
         }
+        timing.mark("read windows")
+        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup)
         timing.mark("layout")
-        var requested: [ObjectIdentifier: (entry: Entry, size: CGSize)] = [:]
-        for entry in all { requested[ObjectIdentifier(entry.window.element)] = (entry, entry.size) }
-        let plans = targets.map { target in
-            (element: target.element, pid: pid(of: target.element),
-             frame: target.region.isPriority ? target.frame : WindowLayout.trim(target.frame, avoiding: protected),
-             corner: target.corner)
+        let plans = plan.targets.map { target in
+            (element: found[target.id].element, pid: found[target.id].pid, frame: target.trimmed)
         }
         // A window already in place stays as it is. The windows of different apps are placed at
         // the same time, because each app answers on its own.
@@ -359,15 +194,12 @@ public final class WindowArranger: @unchecked Sendable {
             if frame(of: plan.element).map({ close($0, plan.frame) }) != true { place(plan.element, at: plan.frame) }
         }
         timing.mark("place")
-        // Corners first, the middle last, so the window in use ends in front. A group already in
-        // its order is not raised again (moving windows does not change the order front to back).
-        var raisedAny = false
-        for region in [WindowRegion.topLeft, .topRight, .bottomLeft, .bottomRight, .middle] {
-            guard let windows = raiseOrder[region], !windows.isEmpty else { continue }
-            let inOrder = zip(windows, windows.dropFirst()).allSatisfy { $0.depth > $1.depth }
-            guard !inOrder || (region == .middle && raisedAny) else { continue }
-            raisedAny = true
-            for window in windows {
+        // Zone by zone, back to front (the middle last in the standard zones), so the window in
+        // use ends in front. A group already in its order is not in the plan (moving windows
+        // does not change the order front to back).
+        for group in plan.raiseGroups {
+            for id in group.ids {
+                let window = found[id]
                 AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
                 // Electron apps raise a little later. Sent at once, Signal ended in front of the
                 // chat apps ranked before it on the user's Mac.
@@ -376,8 +208,8 @@ public final class WindowArranger: @unchecked Sendable {
         }
         focus.restore()
         timing.save()
-        followUp(plans.map { ($0.element, $0.pid, $0.frame) }, requested: requested, area: area, run: run, again: again,
-                 redo: { arrange(apps: apps, area: area, gap: gap, screenBounds: screenBounds, electron: electron,
+        followUp(plans, requested: requested, area: area, run: run, again: again,
+                 redo: { arrange(apps: apps, setup: setup, area: area, gap: gap, screenBounds: screenBounds, electron: electron,
                                  run: run, focus: focus, again: false) })
     }
 
@@ -403,10 +235,10 @@ public final class WindowArranger: @unchecked Sendable {
     private static let generation = Generation()
 
     /// None for a window with no window number: sizes learnt for one such window went to others.
-    private static func keptKey(_ entry: Entry) -> String? {
+    private static func keptKey(_ window: Window, size: CGSize) -> String? {
         var number: CGWindowID = 0
-        guard _AXUIElementGetWindow(entry.window.element, &number) == .success, number != 0 else { return nil }
-        return "\(number):\(Int(entry.size.width))x\(Int(entry.size.height))"
+        guard _AXUIElementGetWindow(window.element, &number) == .success, number != 0 else { return nil }
+        return "\(number):\(Int(size.width))x\(Int(size.height))"
     }
 
     /// After the move, in the background, up to 1 s: windows still on their way (apps that
@@ -414,7 +246,7 @@ public final class WindowArranger: @unchecked Sendable {
     /// at another size than asked has that size remembered, and the arrange runs once more with
     /// it. A newer arrange stops this at once.
     private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect)],
-                                 requested: [ObjectIdentifier: (entry: Entry, size: CGSize)],
+                                 requested: [ObjectIdentifier: Asked],
                                  area: CGRect, run: Int, again: Bool, redo: () -> Void) {
         var waiting = plans
         var previous: [ObjectIdentifier: (size: CGSize, reads: Int)] = [:]
@@ -440,7 +272,7 @@ public final class WindowArranger: @unchecked Sendable {
                 // Chromium browser, kept 1280 × 853 for a moment and that was taken for its least
                 // size): its size is not learnt, and it is placed again.
                 if reads >= 3, near, !close(now.size, wanted), let asked = requested[id],
-                   !close(now.size, asked.entry.window.frame.size),
+                   !close(now.size, asked.window.frame.size),
                    Date().timeIntervalSince(placedAt) > 0.25 {
                     // Only a side that stayed larger than asked is learnt (a smallest size). A
                     // side that stayed smaller (Finder rounds its height down: 591 for 624) is
@@ -449,8 +281,8 @@ public final class WindowArranger: @unchecked Sendable {
                     // A window larger than asked can stick out of the screen (WhatsApp did on the
                     // user's laptop): it moves back onto it at once.
                     pullIn(plan.element, from: now, into: area)
-                    if grew.width || grew.height, let key = keptKey(asked.entry) {
-                        let base = asked.entry.size
+                    if grew.width || grew.height, let key = keptKey(asked.window, size: asked.size) {
+                        let base = asked.size
                         remember(CGSize(width: grew.width ? max(now.width, base.width) : base.width,
                                         height: grew.height ? max(now.height, base.height) : base.height),
                                  for: key)
@@ -472,24 +304,6 @@ public final class WindowArranger: @unchecked Sendable {
         if learnt, again, generation.isCurrent(run) { redo() }
     }
 
-    /// A place round the hull, made larger for a window that must not be smaller (Finder's
-    /// toolbar, or a smallest size the window kept): its outer corner stays, and it stays on
-    /// `area`. Asked for less, Finder stayed at its smallest width, stuck out of the screen, was
-    /// pulled back and placed again, and jumped between the two.
-    private static func grown(_ slot: WindowLayout.Slot, to least: [CGSize?], in area: CGRect) -> CGRect {
-        var size = slot.frame.size
-        for case let least? in least {
-            size = CGSize(width: max(size.width, least.width), height: max(size.height, least.height))
-        }
-        guard size != slot.frame.size else { return slot.frame }
-        let left = slot.freeCorner == .topLeft || slot.freeCorner == .bottomLeft
-        let top = slot.freeCorner == .topLeft || slot.freeCorner == .topRight
-        let frame = CGRect(x: left ? slot.frame.minX : slot.frame.maxX - size.width,
-                           y: top ? slot.frame.minY : slot.frame.maxY - size.height,
-                           width: size.width, height: size.height)
-        return WindowLayout.keep(frame, in: area)
-    }
-
     /// Moves a window that sticks out of `area` back onto it, at its own size.
     private static func pullIn(_ element: AXUIElement, from frame: CGRect, into area: CGRect) {
         let x = max(area.minX, min(frame.minX, area.maxX - frame.width))
@@ -504,12 +318,6 @@ public final class WindowArranger: @unchecked Sendable {
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2 && close(a.size, b.size)
-    }
-
-    private static func pid(of element: AXUIElement) -> pid_t {
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
-        return pid
     }
 
     /// Runs `work` for every item, the items of one app in turn and different apps at once.

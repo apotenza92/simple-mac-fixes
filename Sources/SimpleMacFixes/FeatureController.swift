@@ -73,35 +73,54 @@ final class FeatureController: ObservableObject {
         }
     }
 
-    /// Which corner, or the middle, each app's windows go to when windows are arranged.
-    var appRegions: AppRegions {
-        get { AppRegions.load(from: defaults) }
+    /// The zones that Arrange Windows puts the windows in: the standard zones until the person
+    /// changes them. Read once and kept, since each arrange reads it; changes are saved.
+    var arrangeSetup: ArrangeSetup {
+        get {
+            if let cached = cachedArrangeSetup { return cached }
+            let setup = ArrangeSetup.load(from: defaults)
+            cachedArrangeSetup = setup
+            return setup
+        }
         set {
             objectWillChange.send()
-            newValue.save(to: defaults)
+            let setup = newValue.normalized()
+            cachedArrangeSetup = setup
+            setup.save(to: defaults)
         }
     }
+
+    private var cachedArrangeSetup: ArrangeSetup?
 
     /// The apps on this Mac that have windows, for the lists in Settings.
     @Published private(set) var installedApps: [InstalledApp] = []
 
     /// Reads the app folders again, off the main thread.
     func refreshInstalledApps() {
-        let chosen = Array(appRegions.chosen.keys)
+        let listed = arrangeSetup.listedBundleIdentifiers
         DispatchQueue.global(qos: .userInitiated).async {
-            let apps = InstalledApp.scan(including: chosen)
+            let apps = InstalledApp.scan(including: listed)
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.installedApps = apps }
             }
         }
     }
 
-    /// Puts every window on the main screen in its app's region. On demand only: from
-    /// the arrange link or the button in Settings.
+    /// Puts the windows of every screen in their zones. On demand only: from the arrange link
+    /// or the button in Settings.
     func arrangeWindows(fromSettings: Bool = false) {
         // The same space from the screen edges as a maximized window, at the user's request.
-        windowArranger.arrange(regions: appRegions, gap: CGFloat(maximizeGap.rawValue), fromThisApp: fromSettings)
+        windowArranger.arrange(setup: arrangeSetup, gap: CGFloat(maximizeGap.rawValue), fromThisApp: fromSettings)
     }
+
+    /// Opens the Zones window, where the person edits the zones. Made once and reused.
+    func openZoneEditor() {
+        let editor = zoneEditor ?? ZoneEditorWindowController(features: self)
+        zoneEditor = editor
+        editor.show()
+    }
+
+    private var zoneEditor: ZoneEditorWindowController?
 
     /// Maximizes every window on every screen, each to its own screen, as the green button
     /// does. On demand only: from the menu or its link.
@@ -117,7 +136,8 @@ final class FeatureController: ObservableObject {
     func resetToDefaults() {
         objectWillChange.send()
         defaults.removeObject(forKey: MaximizeGap.defaultsKey)
-        defaults.removeObject(forKey: AppRegions.defaultsKey)
+        ArrangeSetup.reset(in: defaults)
+        cachedArrangeSetup = nil
         for feature in Feature.allCases { defaults.set(feature.enabledByDefault, forKey: feature.defaultsKey) }
         NSWorkspace.shared.runningApplications.forEach(quitIfReplaced)
         apply()
