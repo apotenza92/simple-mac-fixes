@@ -9,7 +9,6 @@ import SwiftUI
 final class ZoneEditorWindowController {
     static let zoneKey = "zoneEditorZone"
     /// True when All Apps was the page chosen last. The last zone stays under `zoneKey`.
-    static let allAppsKey = "zoneEditorShowsAllApps"
     static let defaultSize = CGSize(width: 1320, height: 850)
     static let leastSize = CGSize(width: 1120, height: 760)
 
