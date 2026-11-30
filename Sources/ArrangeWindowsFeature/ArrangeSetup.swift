@@ -69,6 +69,19 @@ public enum ZoneLayout: Codable, Equatable, Sendable {
     case mainAndAround(MainAndAround)
 }
 
+/// Where the round of around windows starts (UI: Start at): one of the 8 dots of a 3 × 3 grid
+/// round the main window. A corner or a side is the place of the first around window. Top and
+/// bottom are only a start for the round, since the middle of the main window's top and bottom
+/// edges stays free: the first window goes to the next corner in the direction chosen.
+public enum AroundStart: String, Codable, CaseIterable, Sendable {
+    case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
+}
+
+/// Which way the around windows follow the first one (UI: Direction).
+public enum AroundDirection: String, Codable, CaseIterable, Sendable {
+    case clockwise, anticlockwise
+}
+
 /// The values of the Main and around layout.
 public struct MainAndAround: Codable, Equatable, Sendable {
     public static let overlapRange = 0.4...0.9
@@ -78,10 +91,29 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     public var overlap: Double
     /// The largest an around window can be, as a share of the main window (`satelliteShare`).
     public var aroundShare: Double
+    /// Where the round starts. The others follow in `direction`.
+    public var start: AroundStart
+    /// The way the corners go round from `start`.
+    public var direction: AroundDirection
 
-    public init(overlap: Double = 0.7, aroundShare: Double = 0.65) {
+    public init(overlap: Double = 0.7, aroundShare: Double = 0.65,
+                start: AroundStart = .topRight, direction: AroundDirection = .clockwise) {
         self.overlap = overlap
         self.aroundShare = aroundShare
+        self.start = start
+        self.direction = direction
+    }
+
+    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction }
+
+    /// A saved setup from before the start corner and the direction has neither: it loads as it
+    /// always did (top right, clockwise). A value that is not known also gives the default.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        overlap = try values.decode(Double.self, forKey: .overlap)
+        aroundShare = try values.decode(Double.self, forKey: .aroundShare)
+        start = (try? values.decodeIfPresent(AroundStart.self, forKey: .start)) ?? .topRight
+        direction = (try? values.decodeIfPresent(AroundDirection.self, forKey: .direction)) ?? .clockwise
     }
 
     /// Both values inside their ranges.
@@ -90,7 +122,8 @@ public struct MainAndAround: Codable, Equatable, Sendable {
             value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : fallback
         }
         return MainAndAround(overlap: fit(overlap, Self.overlapRange, 0.7),
-                             aroundShare: fit(aroundShare, Self.aroundShareRange, 0.65))
+                             aroundShare: fit(aroundShare, Self.aroundShareRange, 0.65),
+                             start: start, direction: direction)
     }
 }
 

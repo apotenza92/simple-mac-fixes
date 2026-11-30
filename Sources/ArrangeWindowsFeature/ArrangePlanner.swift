@@ -275,7 +275,7 @@ public enum ArrangePlanner {
                 }
             // The star keeps room only for the places that windows fill (room for empty
             // places made the whole star smaller).
-            let cycle = WindowLayout.places(hulls: hulls.count)
+            let cycle = WindowLayout.places(hulls: hulls.count, start: values.start, direction: values.direction)
             var star = WindowLayout.star(hull: WindowLayout.stackSize(of: hullSize, count: hulls.count, step: step),
                                          satellite: satellite, count: others.count, in: middleArea,
                                          gap: gap, places: cycle, screen: screen, overlap: overlap,

@@ -178,6 +178,24 @@ public struct ZoneEditorModel: Equatable, Sendable {
         }
     }
 
+    /// The corner where the first around window goes. Only in Main and around.
+    public mutating func setStart(_ value: AroundStart, for id: Zone.ID) {
+        edit(id) { zone in
+            guard case .mainAndAround(var values) = zone.layout else { return }
+            values.start = value
+            zone.layout = .mainAndAround(values)
+        }
+    }
+
+    /// The way the around windows follow the first one. Only in Main and around.
+    public mutating func setDirection(_ value: AroundDirection, for id: Zone.ID) {
+        edit(id) { zone in
+            guard case .mainAndAround(var values) = zone.layout else { return }
+            values.direction = value
+            zone.layout = .mainAndAround(values)
+        }
+    }
+
     // MARK: Listed apps
 
     /// Lists an app in a zone, at `index` or at the end. An app is listed in one zone only, so it

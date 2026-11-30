@@ -37,11 +37,36 @@ extension WindowLayout {
         public let places: [StarPlace]
     }
 
-    /// The places windows go round the hull, in the order they fill.
-    public static func places(hulls: Int) -> [StarPlace] {
-        StarPlace.allCases
+    /// The places windows go round the hull, in the order they fill. A corner or a side start
+    /// goes first; top and bottom only begin the round, at the next corner in `direction`. The
+    /// corners that are left follow in `direction`, then the sides that are left, the one next to
+    /// the first corner first (for a side start, the other side). The defaults (top right,
+    /// clockwise) are the order the app always had.
+    public static func places(hulls: Int, start: AroundStart = .topRight,
+                              direction: AroundDirection = .clockwise) -> [StarPlace] {
+        let corners: [StarPlace] = [.topRight, .bottomRight, .bottomLeft, .topLeft]
+        let clockwise = direction == .clockwise
+        // The first corner of the round: the start itself, or the next corner in the direction.
+        let first: Int = switch start {
+        case .topRight: 0
+        case .bottomRight: 1
+        case .bottomLeft: 2
+        case .topLeft: 3
+        case .top: clockwise ? 0 : 3
+        case .right: clockwise ? 1 : 0
+        case .bottom: clockwise ? 2 : 1
+        case .left: clockwise ? 3 : 2
+        }
+        let turn = clockwise ? 1 : corners.count - 1
+        let round = (0..<corners.count).map { corners[(first + $0 * turn) % corners.count] }
+        switch start {
+        case .right: return [.right] + round + [.left]
+        case .left: return [.left] + round + [.right]
+        default:
+            let rightFirst = round[0] == .topRight || round[0] == .bottomRight
+            return round + (rightFirst ? [.right, .left] : [.left, .right])
+        }
     }
-
 
     /// The largest a window round the hull can be, as a share of the hull, so the hull stays the
     /// main window and the star fits.

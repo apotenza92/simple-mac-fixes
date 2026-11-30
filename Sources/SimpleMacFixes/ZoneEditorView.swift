@@ -155,6 +155,17 @@ struct ZoneEditorView: View {
                         edit { $0.setSize(value, for: zone.id) }
                     }
                 }
+                FormRow("Start at", alignment: .top,
+                        note: "Where the first of the other windows goes, and which way the next ones follow.") {
+                    StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
+                }
+                FormRow("Direction") {
+                    Picker("Direction", selection: Binding(get: { values.direction },
+                                                           set: { direction in edit { $0.setDirection(direction, for: zone.id) } })) {
+                        ForEach(AroundDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                }
             }
             FormRow("Spacing") {
                 Picker("Spacing", selection: Binding(get: { zone.spacing },
@@ -343,34 +354,65 @@ private struct NameField: View {
     }
 }
 
-/// The nine places as a 3 × 3 grid of round buttons.
-private struct PlaceGrid: View {
-    let selected: ZoneAnchor
-    let choose: (ZoneAnchor) -> Void
+/// Round buttons in a 3 × 3 grid, row by row; a `nil` item leaves its cell empty.
+private struct DotGrid<Item: Equatable>: View {
+    let items: [Item?]
+    let selected: Item
+    let title: (Item) -> String
+    let choose: (Item) -> Void
 
     var body: some View {
         Grid(horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(0..<3, id: \.self) { row in
                 GridRow {
                     ForEach(0..<3, id: \.self) { column in
-                        let anchor = ZoneAnchor.gridOrder[row * 3 + column]
-                        let isSelected = anchor == selected
-                        Button { choose(anchor) } label: {
-                            Circle()
-                                .fill(isSelected ? Color.accentColor : Color.clear)
-                                .overlay { Circle().strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.7), lineWidth: 1) }
-                                .frame(width: 12, height: 12)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
+                        if let item = items[row * 3 + column] {
+                            let isSelected = item == selected
+                            Button { choose(item) } label: {
+                                Circle()
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                                    .overlay { Circle().strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.7), lineWidth: 1) }
+                                    .frame(width: 12, height: 12)
+                                    .frame(width: 20, height: 20)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(title(item))
+                            .accessibilityLabel(title(item))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        } else {
+                            Color.clear.frame(width: 20, height: 20)
                         }
-                        .buttonStyle(.plain)
-                        .help(anchor.title)
-                        .accessibilityLabel(anchor.title)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }
         }
+    }
+}
+
+/// The nine places as a 3 × 3 grid of round buttons.
+private struct PlaceGrid: View {
+    let selected: ZoneAnchor
+    let choose: (ZoneAnchor) -> Void
+
+    var body: some View {
+        DotGrid(items: ZoneAnchor.gridOrder.map { Optional($0) }, selected: selected, title: \.title, choose: choose)
+    }
+}
+
+/// The 8 starts of the round of around windows: the places of the grid without the middle.
+private struct StartGrid: View {
+    let selected: AroundStart
+    let choose: (AroundStart) -> Void
+
+    private static let order: [AroundStart?] = [
+        .topLeft, .top, .topRight,
+        .left, nil, .right,
+        .bottomLeft, .bottom, .bottomRight,
+    ]
+
+    var body: some View {
+        DotGrid(items: Self.order, selected: selected, title: \.title, choose: choose)
     }
 }
 

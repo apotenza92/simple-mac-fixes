@@ -150,3 +150,27 @@ public enum ZonePreviewScreen: String, CaseIterable, Sendable {
         return CGRect(origin: .zero, size: size)
     }
 }
+
+extension AroundStart {
+    public var title: String {
+        switch self {
+        case .topLeft: "Top left"
+        case .top: "Top"
+        case .topRight: "Top right"
+        case .left: "Left"
+        case .right: "Right"
+        case .bottomLeft: "Bottom left"
+        case .bottom: "Bottom"
+        case .bottomRight: "Bottom right"
+        }
+    }
+}
+
+extension AroundDirection {
+    public var title: String {
+        switch self {
+        case .clockwise: "Clockwise"
+        case .anticlockwise: "Anticlockwise"
+        }
+    }
+}
