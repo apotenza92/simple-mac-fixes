@@ -101,7 +101,7 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     /// every room: the shape of the screen does not change it.
     public var mainSlots: Int
 
-    public init(overlap: Double = 0.7, aroundShare: Double = 0.65,
+    public init(overlap: Double = Double(WindowLayout.overlap), aroundShare: Double = Double(WindowLayout.satelliteShare),
                 start: AroundStart = .topRight, direction: AroundDirection = .clockwise,
                 mainSlots: Int = 1) {
         self.overlap = overlap
@@ -130,8 +130,8 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         func fit(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
             value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : fallback
         }
-        return MainAndAround(overlap: fit(overlap, Self.overlapRange, 0.7),
-                             aroundShare: fit(aroundShare, Self.aroundShareRange, 0.65),
+        return MainAndAround(overlap: fit(overlap, Self.overlapRange, Double(WindowLayout.overlap)),
+                             aroundShare: fit(aroundShare, Self.aroundShareRange, Double(WindowLayout.satelliteShare)),
                              start: start, direction: direction,
                              mainSlots: min(max(mainSlots, Self.mainSlotsRange.lowerBound), Self.mainSlotsRange.upperBound))
     }

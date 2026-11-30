@@ -60,12 +60,14 @@ extension WindowLayout {
     }
 
     /// The largest a window round the hull can be, as a share of the hull, so the hull stays the
-    /// main window and the star fits.
-    public static let satelliteShare: CGFloat = 0.65
+    /// main window and the star fits. 75%, closer to the windows round the main window in
+    /// Siracusa's video (about 75% of its width); 65% before.
+    public static let satelliteShare: CGFloat = 0.75
     /// How much of a window on a corner lies over the hull, across and down.
-    /// Most of each lies over the hull, so the star stays close round it: Siracusa's 6K screen
-    /// has room for windows that stick out far, a 2560 screen does not (the user's request).
-    public static let overlap: CGFloat = 0.7
+    /// Half of each lies over the hull (the owner's choice after the frames of Siracusa's video,
+    /// where 10–35% lies over it, on a 6K screen; 70% before, chosen when 40% stuck out too far
+    /// on a 2560 screen).
+    public static let overlap: CGFloat = 0.5
 
     /// `hull` is the main window's size and `satellite` the size of every window round it.
     /// `overlap` is how much of a corner window lies over the hull, `aroundShare` the largest a

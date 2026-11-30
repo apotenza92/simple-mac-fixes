@@ -7,8 +7,8 @@ final class NamedStepsTests: XCTestCase {
         let defaults = MainAndAround()
         XCTAssertTrue(NamedSteps.cover.steps.contains { $0.value == defaults.overlap })
         XCTAssertTrue(NamedSteps.aroundSize.steps.contains { $0.value == defaults.aroundShare })
-        XCTAssertEqual(NamedSteps.cover.name(for: defaults.overlap), "70%")
-        XCTAssertEqual(NamedSteps.aroundSize.name(for: defaults.aroundShare), "65%")
+        XCTAssertEqual(NamedSteps.cover.name(for: defaults.overlap), "50%")
+        XCTAssertEqual(NamedSteps.aroundSize.name(for: defaults.aroundShare), "75%")
     }
 
     func testTheFallbackIsTheDefault() {
