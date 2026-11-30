@@ -14,9 +14,10 @@ final class ZoneEngineTests: XCTestCase {
     }
 
     private func plan(_ apps: [AppInfo], area: CGRect, setup: ArrangeSetup, gap: CGFloat = 8,
-                      depths: [Int]? = nil) -> ArrangePlanner.Plan {
+                      depths: [Int]? = nil, front: Int? = nil) -> ArrangePlanner.Plan {
         let scenario = Scenario(name: "zones", area: area, gap: gap, windows: S.windows(apps, in: area, depths: depths))
-        return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: area, gap: gap, setup: setup)
+        return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: area, gap: gap, setup: setup,
+                                   front: front)
     }
 
     /// Apps of different shapes, none of them a main app.
@@ -311,6 +312,25 @@ final class ZoneEngineTests: XCTestCase {
         XCTAssertEqual(result.raiseGroups.last?.ids, [3, 2])
         // Nothing earlier raised: the last zone in its order stays as it is.
         let quiet = plan([S.messages, S.whatsapp, S.unknown], area: S.large, setup: setup, depths: [0, 1, 4])
+        XCTAssertTrue(quiet.raiseGroups.isEmpty)
+    }
+
+    /// The zone of the window in use comes in front: it is raised last, after the other zones in
+    /// the setup's order, also when nothing else was raised but a window of another zone is in
+    /// front of one of its windows.
+    func testTheZoneOfTheWindowInUseComesInFront() {
+        let setup = ArrangeSetup.standard
+        // Messages (chat) in use; Mail and Notes (bottom left) and an unknown app (middle) in front of WhatsApp.
+        let apps = [S.notes, S.mail, S.messages, S.whatsapp, S.unknown]
+        let result = plan(apps, area: S.large, setup: setup, depths: [2, 3, 0, 4, 1], front: 2)
+        XCTAssertEqual(result.raiseGroups.last?.zone, "bottomRight", "the zone in use last, so in front")
+        XCTAssertFalse(result.raiseGroups.contains { $0.zone == "middle" && $0 != result.raiseGroups.last },
+                       "the middle is not raised again after it")
+        // With no window in use, the last zone of the setup stays in front, as before.
+        let before = plan(apps, area: S.large, setup: setup, depths: [2, 3, 0, 4, 1])
+        XCTAssertEqual(before.raiseGroups.last?.zone, "middle")
+        // The zone in use already in front and in order: nothing is raised.
+        let quiet = plan([S.messages, S.whatsapp, S.unknown], area: S.large, setup: setup, depths: [0, 1, 2], front: 0)
         XCTAssertTrue(quiet.raiseGroups.isEmpty)
     }
 

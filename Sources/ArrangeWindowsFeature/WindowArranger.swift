@@ -198,7 +198,9 @@ public final class WindowArranger: @unchecked Sendable {
             }
         }
         timing.mark("read windows")
-        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup)
+        // The zone of the window in use comes in front of the other zones.
+        let front = focus.window.flatMap { window in found.firstIndex { CFEqual($0.element, window) } }
+        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front)
         timing.mark("layout")
         let plans = plan.targets.map { target in
             (element: found[target.id].element, pid: found[target.id].pid, frame: target.trimmed)

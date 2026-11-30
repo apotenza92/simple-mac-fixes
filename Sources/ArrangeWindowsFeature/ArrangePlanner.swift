@@ -140,8 +140,10 @@ public enum ArrangePlanner {
     /// that window shapes count against: the screen's own, which is the area's by default.
     /// `setup` must be the one the entries' apps were sorted with (`AppZones.setup`). An entry
     /// whose zone the setup does not have goes to the zone that takes every other app.
+    /// `front` is the id of the entry for the window in use, if it is one of them: its zone comes
+    /// in front of the other zones (the owner's request). With none, the last zone of the setup does.
     public static func plan(entries: [PlanEntry], area: CGRect, gap: CGFloat, screen: CGSize? = nil,
-                            setup: ArrangeSetup = .standard) -> Plan {
+                            setup: ArrangeSetup = .standard, front: Int? = nil) -> Plan {
         let screen = screen ?? area.size
         let zones = setup.zones
         guard !zones.isEmpty else { return Plan(targets: [], protected: [], raiseGroups: []) }
@@ -182,16 +184,26 @@ public enum ArrangePlanner {
                                trimmed: WindowLayout.trim(target.frame, avoiding: avoiding),
                                freeCorner: target.corner, role: target.role, order: target.order)
         }
+        // The zone in front is the zone of the window in use, else the last zone of the setup. It
+        // is raised last; the other zones keep the setup's order.
+        let frontIndex = front.flatMap { id in byZone.firstIndex { $0.contains { $0.id == id } } }
+        var order = Array(zones.indices)
+        if let frontIndex { order.removeAll { $0 == frontIndex }; order.append(frontIndex) }
         // A group already in its order is not raised again. Raising a group brings it in front of
-        // the later zones, so the last zone of the setup is raised again after any earlier group
-        // (the old rule for the middle), when it has windows.
+        // the later zones, so the zone in front is raised again after any earlier group (the old
+        // rule for the middle), when it has windows. A zone in front because of the window in use
+        // is also raised when a window of another zone is in front of one of its windows.
         var raiseGroups: [Plan.RaiseGroup] = []
         var raisedAny = false
-        for index in zones.indices {
+        for index in order {
             let windows = raiseOrder[index]
             guard !windows.isEmpty else { continue }
             let inOrder = zip(windows, windows.dropFirst()).allSatisfy { $0.depth > $1.depth }
-            guard !inOrder || (index == zones.count - 1 && raisedAny) else { continue }
+            var behind = false
+            if index == frontIndex, let back = windows.map(\.depth).max() {
+                behind = entries.contains { entry in entry.depth < back && !windows.contains { $0.id == entry.id } }
+            }
+            guard !inOrder || behind || (index == order.last && raisedAny) else { continue }
             raisedAny = true
             raiseGroups.append(Plan.RaiseGroup(zone: zones[index].id, ids: windows.map(\.id)))
         }

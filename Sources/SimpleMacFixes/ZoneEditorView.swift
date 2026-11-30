@@ -141,7 +141,7 @@ struct ZoneEditorView: View {
             .buttonStyle(.borderless)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            Text("Zones lower in the list come in front.")
+            Text("The zone of the window you are using comes in front. Of the others, zones lower in the list come in front.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
