@@ -63,7 +63,8 @@ public enum ZoneLayout: Codable, Equatable, Sendable {
     case cornerSteps
     /// Windows round a diamond, each the furthest out in one direction.
     case diamond
-    /// The classic cascade: each window a step down and to the right.
+    /// The classic cascade: each window a step down and to the right. At a corner place, the
+    /// steps go along the corner's diagonal, out of the corner towards the middle.
     case diagonal
     /// Main windows stack in the centre, the others sit round them.
     case mainAndAround(MainAndAround)
@@ -335,7 +336,11 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     /// - a kind belongs to one zone, the first that has it, and exactly one zone takes `.other`
     ///   (when none does, the first Main and around zone takes it, else the last zone);
     /// - an app is listed once, in the first zone that lists it;
-    /// - Steps into the corner needs a corner place, else it is a Diamond;
+    /// - Diagonal is one choice for the person (the owner's request). At a corner place it steps
+    ///   across the corner (`.cornerSteps`) or out of the corner (`.diagonal`, along the corner's
+    ///   diagonal); at any other place it is the plain diagonal, so Steps into the corner there
+    ///   becomes `.diagonal`. Diamond is no longer offered: a saved Diamond becomes
+    ///   `.cornerSteps` at a corner and `.diagonal` elsewhere;
     /// - the Main and around values are inside their ranges.
     public func normalized() -> ArrangeSetup {
         var result = self
@@ -354,7 +359,9 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
             }
             switch result.zones[index].layout {
             case .cornerSteps where result.zones[index].anchor.corner == nil:
-                result.zones[index].layout = .diamond
+                result.zones[index].layout = .diagonal
+            case .diamond:
+                result.zones[index].layout = result.zones[index].anchor.corner == nil ? .diagonal : .cornerSteps
             case .mainAndAround(let values):
                 result.zones[index].layout = .mainAndAround(values.clamped)
             default:

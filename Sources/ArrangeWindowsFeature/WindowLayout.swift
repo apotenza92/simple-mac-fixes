@@ -68,7 +68,11 @@ public enum WindowLayout {
         if let stepsCorner {
             points = chain(count: count, towards: stepsCorner)
         } else if case .diagonal = layout {
-            points = diagonal(count: count)
+            // At a corner place the steps go along that corner's diagonal, out of the corner.
+            switch anchor.corner {
+            case .topRight?, .bottomLeft?: points = (0..<count).map { (count - 1 - $0, $0) }
+            default: points = diagonal(count: count)
+            }
         } else {
             points = diamond(count: count)
         }

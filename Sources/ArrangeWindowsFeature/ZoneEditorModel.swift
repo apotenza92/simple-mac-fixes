@@ -48,7 +48,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     // MARK: Zones
 
-    /// Adds "New zone" at the first free place (a corner first), with Diamond, normal spacing,
+    /// Adds "New zone" at the first free place (a corner first), with Diagonal, normal spacing,
     /// the whole screen as its room, the size for other apps that its place gives
     /// (`ZoneWindowSize.usual(at:)`) and no kinds, just before the last zone, so the last zone
     /// (Middle in the standard setup) stays in front. Chooses it.
@@ -66,7 +66,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
             name = "\(Self.newZoneName) \(copy)"
             copy += 1
         }
-        setup.zones.insert(Zone(id: id, name: name, anchor: anchor, room: .wholeScreen, layout: .diamond,
+        setup.zones.insert(Zone(id: id, name: name, anchor: anchor, room: .wholeScreen, layout: anchor.corner == nil ? .diagonal : .cornerSteps,
                               otherAppsSize: .usual(at: anchor)),
                            at: max(setup.zones.count - 1, 0))
         commit()
@@ -124,8 +124,8 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     // MARK: A zone's place and layout
 
-    /// Sets the place. A layout of Steps into the corner changes to Diamond on a place that is not
-    /// a corner. The size for other apps follows the new place (`ZoneWindowSize.usual(at:)`): the
+    /// Sets the place. A Diagonal zone steps into the corner at a corner place and goes down and
+    /// to the right at any other place (`normalized`). The size for other apps follows the new place (`ZoneWindowSize.usual(at:)`): the
     /// person cannot see that value, so a moved zone must not keep one that belongs to its old
     /// place. The same place again changes nothing.
     public mutating func setAnchor(_ anchor: ZoneAnchor, for id: Zone.ID) {
@@ -136,15 +136,25 @@ public struct ZoneEditorModel: Equatable, Sendable {
         }
     }
 
-    /// Sets the layout. Steps into the corner is ignored on a place that is not a corner. Main
-    /// and around keeps its values when the zone already has it.
+    /// How a Diagonal zone at a corner place steps: across the corner (`.cornerSteps`) or out of
+    /// it along its diagonal (`.diagonal`). Nothing changes at a place that is not a corner, or
+    /// for another layout.
+    public mutating func setStepsAcrossCorner(_ across: Bool, for id: Zone.ID) {
+        edit(id) { zone in
+            guard zone.anchor.corner != nil, zone.layout.kind == .diagonal else { return }
+            zone.layout = across ? .cornerSteps : .diagonal
+        }
+    }
+
+    /// Sets the layout. Diagonal at a corner place starts across the corner (`.cornerSteps`) and
+    /// keeps the way it steps when the zone already has Diagonal. Main and around keeps its
+    /// values when the zone already has it.
     public mutating func setLayout(_ kind: ZoneLayoutKind, for id: Zone.ID) {
         edit(id) { zone in
-            guard kind.isAvailable(at: zone.anchor) else { return }
             switch kind {
-            case .cornerSteps: zone.layout = .cornerSteps
-            case .diamond: zone.layout = .diamond
-            case .diagonal: zone.layout = .diagonal
+            case .diagonal:
+                guard zone.layout.kind != .diagonal else { return }
+                zone.layout = zone.anchor.corner == nil ? .diagonal : .cornerSteps
             case .mainAndAround:
                 if !zone.isMainAndAround { zone.layout = .mainAndAround(MainAndAround()) }
             }

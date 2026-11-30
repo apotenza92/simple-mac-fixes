@@ -228,12 +228,25 @@ struct ZoneEditorView: View {
                 FormRow("Place", alignment: .top) {
                     PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
                 }
-                FormRow("Layout", alignment: .top, note: zone.layout.kind.detail) {
-                    LayoutTiles(selected: zone.layout.kind, anchor: zone.anchor) { kind in
+                FormRow("Layout", alignment: .top, note: ZoneLayoutKind.detail(of: zone.layout, at: zone.anchor)) {
+                    LayoutTiles(layout: zone.layout, anchor: zone.anchor) { kind in
                         edit { $0.setLayout(kind, for: zone.id) }
                     }
                 }
-                FormRow("Keep in reach", note: "A part always shows, also under other zones.") {
+                // At a corner place, Diagonal steps across the corner or out of it.
+                if zone.anchor.corner != nil, zone.layout.kind == .diagonal {
+                    FormRow("Steps") {
+                        Picker("Steps", selection: Binding(get: { zone.layout == .cornerSteps },
+                                                           set: { across in edit { $0.setStepsAcrossCorner(across, for: zone.id) } })) {
+                            Text("Across the corner").tag(true)
+                            Text("Out of the corner").tag(false)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
+                FormRow("Keep in reach", note: "A part always shows.") {
                     Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
                                                           set: { keeps in edit { $0.setKeepsInReach(keeps, for: zone.id) } }))
                         .labelsHidden()
@@ -241,7 +254,7 @@ struct ZoneEditorView: View {
                         .controlSize(.small)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                FormRow("Every other app", note: "Apps that no zone takes go here.") {
+                FormRow("Every other app", note: "Apps no zone takes go here.") {
                     Toggle("Every other app", isOn: Binding(get: { model.catchAllID == zone.id },
                                                             set: { on in if on { edit { $0.setCatchAll(zone.id) } } }))
                         .labelsHidden()
@@ -637,6 +650,7 @@ private struct FormRow<Content: View>: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: alignment, spacing: 8) {
                 Text(label)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.trailing)
                     .frame(width: Self.labelWidth, alignment: .trailing)
                     .padding(.top, alignment == .top ? 3 : 0)
@@ -885,16 +899,17 @@ private enum AppDisplay {
 /// The layouts as small tiles, each drawn in an ideal case (the owner's request: "show small
 /// icons for the layout selection"). Steps into the corner shows only at a corner place.
 private struct LayoutTiles: View {
-    let selected: ZoneLayoutKind
+    let layout: ZoneLayout
     let anchor: ZoneAnchor
+    private var selected: ZoneLayoutKind { layout.kind }
     let choose: (ZoneLayoutKind) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            ForEach(ZoneLayoutKind.allCases.filter { $0.isAvailable(at: anchor) }, id: \.self) { kind in
+            ForEach(ZoneLayoutKind.allCases, id: \.self) { kind in
                 Button { choose(kind) } label: {
                     VStack(spacing: 3) {
-                        LayoutGlyph(kind: kind, isSelected: kind == selected)
+                        LayoutGlyph(kind: kind, across: layout == .cornerSteps, anchor: anchor, isSelected: kind == selected)
                             .frame(width: 52, height: 38)
                             .padding(4)
                             .background(RoundedRectangle(cornerRadius: 6)
@@ -922,28 +937,42 @@ private struct LayoutTiles: View {
 }
 
 /// A drawing of one layout: windows as small rectangles, back to front, in a unit square.
+/// Diagonal at a corner place steps into that corner; elsewhere it goes down and to the right.
 private struct LayoutGlyph: View {
     let kind: ZoneLayoutKind
+    /// At a corner place: the steps run across the corner, else out of it.
+    let across: Bool
+    let anchor: ZoneAnchor
     let isSelected: Bool
 
     /// The windows, back to front, as x, y, width and height in 0...1. The last is in front.
     private var windows: [CGRect] {
         switch kind {
-        case .cornerSteps:
-            // Each window's corner steps along both edges towards the bottom right corner.
-            return [CGRect(x: 0.26, y: 0.22, width: 0.52, height: 0.5),
-                    CGRect(x: 0.36, y: 0.36, width: 0.52, height: 0.5),
-                    CGRect(x: 0.46, y: 0.48, width: 0.52, height: 0.5)]
-        case .diamond:
-            // Each window is the furthest out in one of four directions.
-            return [CGRect(x: 0.24, y: 0.04, width: 0.52, height: 0.5),
-                    CGRect(x: 0.04, y: 0.25, width: 0.52, height: 0.5),
-                    CGRect(x: 0.44, y: 0.25, width: 0.52, height: 0.5),
-                    CGRect(x: 0.24, y: 0.46, width: 0.52, height: 0.5)]
         case .diagonal:
-            return [CGRect(x: 0.04, y: 0.04, width: 0.52, height: 0.5),
-                    CGRect(x: 0.24, y: 0.25, width: 0.52, height: 0.5),
-                    CGRect(x: 0.44, y: 0.46, width: 0.52, height: 0.5)]
+            // Three windows in steps, in the same points as the planner (`WindowLayout`): a step
+            // down and right each; at a corner, out of the corner along its diagonal, or across
+            // it with each window touching the corner.
+            let points: [(x: Int, y: Int)]
+            switch anchor.corner {
+            case nil: points = [(0, 0), (1, 1), (2, 2)]
+            case let corner? where across:
+                switch corner {
+                case .topLeft: points = [(0, 2), (1, 1), (2, 0)]
+                case .topRight, .bottomLeft: points = [(0, 0), (1, 1), (2, 2)]
+                case .bottomRight: points = [(2, 0), (1, 1), (0, 2)]
+                }
+            case .topRight?, .bottomLeft?: points = [(2, 0), (1, 1), (0, 2)]
+            default: points = [(0, 0), (1, 1), (2, 2)]
+            }
+            let size = CGSize(width: 0.56, height: 0.52)
+            let frames = points.map { CGRect(x: CGFloat($0.x) * 0.22, y: CGFloat($0.y) * 0.24,
+                                             width: size.width, height: size.height) }
+            // The window nearest the zone's corner (or, across the corner, the last) is in front.
+            guard let corner = anchor.corner, !across else { return frames }
+            let point = CGPoint(x: corner == .topLeft || corner == .bottomLeft ? 0 : 1,
+                                y: corner == .topLeft || corner == .topRight ? 0 : 1)
+            func distance(_ rect: CGRect) -> CGFloat { hypot(rect.midX - point.x, rect.midY - point.y) }
+            return frames.sorted { distance($0) > distance($1) }
         case .mainAndAround:
             // The full round of six around windows behind a main window in the centre: the two
             // sides further out, then the four corners (the owner's request: "show full 7").

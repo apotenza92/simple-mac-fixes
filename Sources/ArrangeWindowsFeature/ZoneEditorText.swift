@@ -80,52 +80,44 @@ extension ZoneWindowSize {
     }
 }
 
-/// The choices in the Layout menu. A zone's `ZoneLayout` holds the values of Main and around,
-/// so the menu works on this plain list.
+/// The layouts that the person can choose (the owner's request: two, Diagonal and Main and
+/// around). A zone's `ZoneLayout` holds the values of Main and around, so the tiles work on this
+/// plain list. Diagonal is Steps into the corner at a corner place; Diamond is not offered.
 public enum ZoneLayoutKind: String, CaseIterable, Sendable {
-    case cornerSteps, diamond, diagonal, mainAndAround
+    case diagonal, mainAndAround
 
     public var title: String {
         switch self {
-        case .cornerSteps: "Steps into the corner"
-        case .diamond: "Diamond"
         case .diagonal: "Diagonal"
         case .mainAndAround: "Main and around"
         }
     }
 
-    /// One line that says what the person will see.
     /// The name under a layout's tile in the Zones window, short enough for a tile.
     public var shortTitle: String {
         switch self {
-        case .cornerSteps: "Corner steps"
-        case .diamond: "Diamond"
         case .diagonal: "Diagonal"
         case .mainAndAround: "Main + around"
         }
     }
 
-    public var detail: String {
-        switch self {
-        case .cornerSteps: "Each window touches the corner. Each next one steps along both edges."
-        case .diamond: "Each window sticks out on a different side: up, down, left or right."
-        case .diagonal: "Each window sits a step down and to the right of the one before."
+    /// One line that says what the person will see with that layout at that place.
+    public static func detail(of layout: ZoneLayout, at anchor: ZoneAnchor) -> String {
+        switch layout {
+        case .cornerSteps where anchor.corner != nil, .diamond where anchor.corner != nil:
+            "Each window touches the corner."
+        case .diagonal where anchor.corner != nil:
+            "The windows step out of the corner."
+        case .cornerSteps, .diamond, .diagonal: "Each window sits a step down and to the right of the one before."
         case .mainAndAround: "Main apps stack in the centre. Others sit on their corners and sides."
         }
-    }
-
-    /// Steps into the corner needs a corner place.
-    public func isAvailable(at anchor: ZoneAnchor) -> Bool {
-        self != .cornerSteps || anchor.corner != nil
     }
 }
 
 extension ZoneLayout {
     public var kind: ZoneLayoutKind {
         switch self {
-        case .cornerSteps: .cornerSteps
-        case .diamond: .diamond
-        case .diagonal: .diagonal
+        case .cornerSteps, .diamond, .diagonal: .diagonal
         case .mainAndAround: .mainAndAround
         }
     }

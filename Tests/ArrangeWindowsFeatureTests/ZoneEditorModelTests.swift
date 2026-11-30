@@ -46,7 +46,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(zone.id, id)
         XCTAssertEqual(zone.name, "New zone")
         XCTAssertEqual(zone.anchor, .bottomLeft, "the first free corner")
-        XCTAssertEqual(zone.layout, .diamond)
+        XCTAssertEqual(zone.layout, .cornerSteps, "Diagonal, across the corner")
         XCTAssertEqual(zone.spacing, .normal)
         XCTAssertEqual(zone.otherAppsSize, .medium)
         XCTAssertTrue(zone.takes.isEmpty)
@@ -274,30 +274,40 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.anchor, .bottom)
     }
 
-    func testStepsIntoTheCornerBecomesDiamondOnAPlaceThatIsNotACorner() {
+    func testDiagonalStepsAcrossOrOutOfACornerAndIsPlainElsewhere() {
         var model = model()
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .cornerSteps)
-        model.setAnchor(.top, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diamond)
-        // And the menu cannot choose it there.
-        model.setLayout(.cornerSteps, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diamond)
-        XCTAssertFalse(ZoneLayoutKind.cornerSteps.isAvailable(at: .top))
-        XCTAssertTrue(ZoneLayoutKind.cornerSteps.isAvailable(at: .bottomRight))
-        model.setAnchor(.topRight, for: "topLeft")
-        model.setLayout(.cornerSteps, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout.kind, .diagonal)
+        // Out of the corner, then back across it.
+        model.setStepsAcrossCorner(false, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
+        model.setStepsAcrossCorner(true, for: "topLeft")
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .cornerSteps)
+        // Choosing Diagonal again keeps the way it steps.
+        model.setStepsAcrossCorner(false, for: "topLeft")
+        model.setLayout(.diagonal, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
+        // A place that is not a corner has the plain diagonal only.
+        model.setStepsAcrossCorner(true, for: "topLeft")
+        model.setAnchor(.top, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
+        model.setStepsAcrossCorner(true, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
+        // A saved Diamond becomes Diagonal: across a corner, plain elsewhere.
+        var setup = ArrangeSetup.standard
+        setup.zones[0].layout = .diamond
+        setup.zones[4].layout = .diamond
+        XCTAssertEqual(setup.normalized().zones[0].layout, .cornerSteps)
+        XCTAssertEqual(setup.normalized().zones[4].layout, .diagonal)
     }
 
     func testEveryLayoutCanBeChosenAndTheValuesOfMainAndAroundStay() {
         var model = model()
-        for kind in [ZoneLayoutKind.diamond, .diagonal, .mainAndAround] {
+        for kind in ZoneLayoutKind.allCases {
             model.setLayout(kind, for: "middle")
             XCTAssertEqual(model.setup.zone(id: "middle")?.layout.kind, kind)
         }
-        // Steps into the corner is not for the middle: the layout stays.
-        model.setLayout(.cornerSteps, for: "middle")
-        XCTAssertEqual(model.setup.zone(id: "middle")?.layout.kind, .mainAndAround)
+        XCTAssertEqual(ZoneLayoutKind.allCases, [.diagonal, .mainAndAround])
         model.setLayout(.mainAndAround, for: "middle")
         model.setCover(0.5, for: "middle")
         model.setSize(0.7, for: "middle")
@@ -821,7 +831,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertFalse(ZoneWindowSize.allCases.map(\.title).contains("Usual"), "the menu never shows Usual")
         XCTAssertEqual(AppRole.allCases.map(\.title), ["Main", "Around"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
-                       ["Steps into the corner", "Diamond", "Diagonal", "Main and around"])
+                       ["Diagonal", "Main and around"])
         XCTAssertEqual(ZoneRoom.allCases.map(\.title),
                        ["Whole screen", "Left half", "Right half", "Top half", "Bottom half"])
         XCTAssertEqual(ZoneSpacing.allCases.map(\.title), ["Close", "Normal", "Wide"])
@@ -830,7 +840,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(ZoneAnchor.gridOrder.count, 9)
         XCTAssertEqual(Set(ZoneAnchor.gridOrder), Set(ZoneAnchor.allCases))
         let words = ["hull", "satellite", "region", "category", "bundle", "boat", "star"]
-        let text = ZoneWindowSize.allCases.map(\.title) + AppRole.allCases.flatMap { [$0.title, $0.detail] } + ZoneLayoutKind.allCases.flatMap { [$0.title, $0.detail] }
+        let text = ZoneWindowSize.allCases.map(\.title) + AppRole.allCases.flatMap { [$0.title, $0.detail] } + ZoneLayoutKind.allCases.map(\.title) + [ZoneLayout.cornerSteps, .diagonal, .mainAndAround(MainAndAround())].flatMap { layout in ZoneAnchor.allCases.map { ZoneLayoutKind.detail(of: layout, at: $0) } }
         for string in text {
             for word in words { XCTAssertFalse(string.lowercased().contains(word), "\(string): \(word)") }
         }
@@ -863,7 +873,7 @@ final class ZoneEditorModelTests: XCTestCase {
             case 1: model.moveApp("com.example.app\(step % 5)", to: zones[(step / 9) % zones.count].id)
             case 2: model.addApp("com.example.app\(step % 7)", to: zone)
             case 3: model.setAnchor(ZoneAnchor.allCases[step % 9], for: zone)
-            case 4: model.setLayout(ZoneLayoutKind.allCases[step % 4], for: zone)
+            case 4: model.setLayout(ZoneLayoutKind.allCases[step % 2], for: zone); model.setStepsAcrossCorner(step % 4 < 2, for: zone)
             case 5: if step % 18 == 5 { model.deleteZone(id: zone) }
             case 6: model.moveZones(from: [step % zones.count], to: (step * 3) % (zones.count + 1))
             case 7: model.sortAutomatically("com.example.app\(step % 7)")

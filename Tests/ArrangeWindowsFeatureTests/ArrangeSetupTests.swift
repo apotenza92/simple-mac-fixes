@@ -453,13 +453,13 @@ final class ArrangeSetupTests: XCTestCase {
         XCTAssertEqual(ArrangeSetup(zones: []).normalized(), .standard)
     }
 
-    func testStepsIntoTheCornerOnANonCornerPlaceBecomesDiamond() {
+    func testStepsIntoTheCornerOnANonCornerPlaceBecomesDiagonal() {
         var setup = ArrangeSetup.standard
         for anchor in ZoneAnchor.allCases {
             setup.zones[0].anchor = anchor
             setup.zones[0].layout = .cornerSteps
             let layout = setup.normalized().zones[0].layout
-            XCTAssertEqual(layout, anchor.corner == nil ? .diamond : .cornerSteps, "\(anchor)")
+            XCTAssertEqual(layout, anchor.corner == nil ? .diagonal : .cornerSteps, "\(anchor)")
         }
         // Other layouts stay on any place.
         setup.zones[0].anchor = .top
