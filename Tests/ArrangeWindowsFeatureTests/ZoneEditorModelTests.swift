@@ -310,10 +310,10 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setCover(5, for: "middle")
         model.setSize(-1, for: "middle")
         XCTAssertEqual(model.setup.zone(id: "middle")?.layout,
-                       .mainAndAround(MainAndAround(overlap: 0.9, aroundShare: 0.4)))
+                       .mainAndAround(MainAndAround(overlap: 1.0, aroundShare: 0.05)))
         model.setCover(.nan, for: "middle")
         XCTAssertEqual(model.setup.zone(id: "middle")?.layout,
-                       .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.4)))
+                       .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.05)))
         let before = model.setup
         model.setCover(0.5, for: "topLeft")
         model.setSize(0.5, for: "topLeft")

@@ -50,11 +50,11 @@ public struct NamedSteps: Equatable, Sendable {
     }
 
     /// Overlap (`MainAndAround.overlap`, stored as Cover): the share of each around window that
-    /// lies over the main window, 40% to 90%. The default is 50%. The owner found named steps
+    /// lies over the main window, 0% to 100%. The default is 50%. The owner found named steps
     /// ("Most") not clear and asked for numbers.
-    public static let cover = percentages(from: 40, to: 90, fallback: 50)
+    public static let cover = percentages(from: 0, to: 100, fallback: 50)
 
     /// Size (`MainAndAround.aroundShare`): the largest an around window can be, as a share of the
-    /// main window, 40% to 80%. The default is 75%.
-    public static let aroundSize = percentages(from: 40, to: 80, fallback: 75)
+    /// main window, 5% to 100%. The default is 75%.
+    public static let aroundSize = percentages(from: 5, to: 100, fallback: 75)
 }

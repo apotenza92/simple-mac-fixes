@@ -38,10 +38,10 @@ final class NamedStepsTests: XCTestCase {
     }
 
     func testTheStepsAreEvery5PercentAndNamedByTheirPercentage() {
-        XCTAssertEqual(NamedSteps.aroundSize.steps.map(\.name),
-                       ["40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%"])
-        XCTAssertEqual(NamedSteps.cover.steps.count, 11)
-        XCTAssertEqual(NamedSteps.cover.steps.map(\.value).last, 0.9)
+        XCTAssertEqual(NamedSteps.aroundSize.steps.map(\.name), stride(from: 5, through: 100, by: 5).map { "\($0)%" })
+        XCTAssertEqual(NamedSteps.cover.steps.first?.name, "0%")
+        XCTAssertEqual(NamedSteps.cover.steps.count, 21)
+        XCTAssertEqual(NamedSteps.cover.steps.map(\.value).last, 1.0)
     }
 
     func testAValueBetweenStepsShowsTheNearestStep() {

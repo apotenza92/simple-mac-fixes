@@ -84,8 +84,9 @@ public enum AroundDirection: String, Codable, CaseIterable, Sendable {
 
 /// The values of the Main and around layout.
 public struct MainAndAround: Codable, Equatable, Sendable {
-    public static let overlapRange = 0.4...0.9
-    public static let aroundShareRange = 0.4...0.8
+    /// Every 5% that the Zones window offers (the owner's request: "show all % options").
+    public static let overlapRange = 0.0...1.0
+    public static let aroundShareRange = 0.05...1.0
     public static let mainSlotsRange = 1...3
 
     /// How much of each around window lies over the main windows (`StarLayout` `overlap`).

@@ -487,9 +487,9 @@ final class ArrangeSetupTests: XCTestCase {
     func testMainAndAroundValuesStayInRange() {
         var setup = ArrangeSetup.standard
         setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: 2, aroundShare: .nan))
-        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 0.9, aroundShare: 0.75)))
-        setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: 0, aroundShare: 0.1))
-        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 0.4, aroundShare: 0.4)))
+        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 1.0, aroundShare: 0.75)))
+        setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: -1, aroundShare: 0))
+        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 0, aroundShare: 0.05)))
     }
 
     func testNormalizingChangesNothingTwice() {
