@@ -103,9 +103,12 @@ public final class WindowArranger: @unchecked Sendable {
                 ?? lastOtherApp
         // A newer arrange stops the last one's fix-ups (`followUp`) at once.
         let run = Self.generation.next()
+        // This app's own window (Settings or Zones) is brought back by AppKit on the main thread:
+        // through Accessibility, AppKit ran on the arrange queue and stopped the app.
+        let ownWindow = fromThisApp ? NSApp.keyWindow : nil
         queue.async {
             // The window in use stays in use (the user's request): read before anything moves.
-            let focused = front.flatMap { app -> AXUIElement? in
+            let focused = fromThisApp ? nil : front.flatMap { app -> AXUIElement? in
                 var window: CFTypeRef?
                 let element = AXUIElementCreateApplication(app.processIdentifier)
                 AXUIElementSetMessagingTimeout(element, 0.5)
@@ -117,7 +120,8 @@ public final class WindowArranger: @unchecked Sendable {
             DispatchQueue.concurrentPerform(iterations: screens.count) { index in
                 let screen = screens[index]
                 Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, gap: gap, screenBounds: screen.bounds,
-                             electron: electron, run: run, focus: Focus(app: front, window: focused),
+                             electron: electron, run: run,
+                             focus: Focus(app: front, window: focused, ownWindow: ownWindow),
                              startedAt: startedAt)
             }
         }
@@ -146,6 +150,8 @@ public final class WindowArranger: @unchecked Sendable {
     private struct Focus {
         let app: NSRunningApplication?
         let window: AXUIElement?
+        /// This app's own window in use, used only on the main thread.
+        nonisolated(unsafe) let ownWindow: NSWindow?
 
         /// Brings them back to the front: raising other windows can bring their apps forward,
         /// and put other windows of the same app in front of the one in use.
@@ -156,7 +162,11 @@ public final class WindowArranger: @unchecked Sendable {
                 AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             }
             let app = app
-            DispatchQueue.main.async { app?.activate() }
+            let ownWindow = ownWindow
+            DispatchQueue.main.async {
+                app?.activate()
+                ownWindow?.makeKeyAndOrderFront(nil)
+            }
         }
     }
 
