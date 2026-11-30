@@ -239,9 +239,9 @@ struct ZoneEditorView: View {
     private var previewScreen: CGRect { screen.area(thisScreen: thisScreenSize) }
 
     /// The settings in groups with headings, so it is clear what applies to what. Left: Zone (Name,
-    /// Place, Layout, Spacing, Keep in reach). Right, for Main and around only: Main windows (Main
-    /// slots) above Around windows (Start at, Direction, Cover, Size). Spacing, Cover and Size are
-    /// sliders that snap to named steps, so no setting shows a percentage.
+    /// Place, Layout, Keep in reach). Right, for Main and around only: Main windows (Main slots)
+    /// above Around windows (Start at, Direction, Cover, Size). Cover and Size are sliders that
+    /// snap to named steps, so no setting shows a percentage. Spacing is internal (see AGENTS.md).
     private var zoneForm: some View {
         let zone = zone
         return HStack(alignment: .top, spacing: 16) {
@@ -260,12 +260,6 @@ struct ZoneEditorView: View {
                         }
                     }
                     .labelsHidden()
-                }
-                FormRow("Spacing") {
-                    let cases = ZoneSpacing.allCases
-                    StepSlider(label: "Spacing", count: cases.count,
-                               index: cases.firstIndex(of: zone.spacing) ?? 1,
-                               title: { cases[$0].title }) { index in edit { $0.setSpacing(cases[index], for: zone.id) } }
                 }
                 FormRow("Keep in reach", note: "A part always shows, also when other zones are in front.") {
                     Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
