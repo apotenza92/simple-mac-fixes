@@ -85,7 +85,9 @@ final class DragFollowerTests: XCTestCase {
 
         window.origin = CGPoint(x: 265, y: 80)
         follower.pointerMoved(to: CGPoint(x: 560, y: 90))
-        settle(follower)
+        // Longer than the usual wait: on the Intel release runner, the 0.02 s rest had not ended
+        // after 0.08 s.
+        settle(follower, for: 0.3)
 
         XCTAssertEqual(window.writes, [CGPoint(x: 260, y: 76)])
     }

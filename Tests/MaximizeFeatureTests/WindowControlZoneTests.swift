@@ -69,12 +69,16 @@ final class BoundedContextResolverTests: XCTestCase {
 
 extension BoundedContextResolverTests {
     func testAPressOnAMaximizedWindowWaitsLongerForASlowApp() {
-        // Mail answered in 141 to 155 ms: past the usual limit, inside the longer one.
-        let resolver = BoundedContextResolver(base: SlowResolver(delay: 0.25))
+        // Mail answered in 141 to 155 ms: past the usual limit, inside the longer one. A short
+        // usual limit here, so a slow test machine still ends well before the app's answer (the
+        // Intel release runner took 0.24 s against 0.22 with the usual 0.15 s limit).
+        let resolver = BoundedContextResolver(base: SlowResolver(delay: 0.25), deadline: 0.05)
         var start = Date()
         _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 0.22)
-        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
+        // Until the slow app has answered the first question (at 0.25 s), with room to spare:
+        // while it is still busy, the next question does not wait at all.
+        Thread.sleep(forTimeInterval: 0.4)
 
         start = Date()
         _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false, waitsLonger: true)
