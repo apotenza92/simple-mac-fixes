@@ -18,17 +18,26 @@ final class MenuBarIconSetting: ObservableObject {
     }
 }
 
-/// The menu holds only Settings and Quit; every setting is in the Settings window.
+/// The menu holds Arrange Windows, Maximize All Windows, Settings and Quit; every setting is in
+/// the Settings window.
 @MainActor
 final class MenuBarController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let openSettings: () -> Void
+    private let arrangeWindows: () -> Void
+    private let maximizeAllWindows: () -> Void
     private var observation: AnyCancellable?
 
-    init(icon: MenuBarIconSetting, openSettings: @escaping () -> Void) {
+    init(icon: MenuBarIconSetting, openSettings: @escaping () -> Void, arrangeWindows: @escaping () -> Void,
+         maximizeAllWindows: @escaping () -> Void) {
         self.openSettings = openSettings
+        self.arrangeWindows = arrangeWindows
+        self.maximizeAllWindows = maximizeAllWindows
         super.init()
         let menu = NSMenu()
+        menu.addItem(action("Arrange Windows", #selector(arrange), key: ""))
+        menu.addItem(action("Maximize All Windows", #selector(maximizeAll), key: ""))
+        menu.addItem(.separator())
         menu.addItem(action("Settings…", #selector(showSettings), key: ","))
         menu.addItem(.separator())
         menu.addItem(action("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
@@ -48,6 +57,8 @@ final class MenuBarController: NSObject {
         return item
     }
 
+    @objc private func arrange() { arrangeWindows() }
+    @objc private func maximizeAll() { maximizeAllWindows() }
     @objc private func showSettings() { openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ArrangeWindowsFeature
 import Combine
 import DockExposeFeature
 import MaximizeFeature
@@ -17,6 +18,8 @@ final class FeatureController: ObservableObject {
     private let dockFolderFinder = DockFolderFinderFeature()
     private let instantSpaces = InstantSpacesFeature()
     private let instantDock = InstantDockFeature()
+    private let fitDock = FitDockFeature()
+    private let windowArranger = WindowArranger()
     private var workspaceObservers: [NSObjectProtocol] = []
     private var runningAppsObservation: NSKeyValueObservation?
 
@@ -70,10 +73,51 @@ final class FeatureController: ObservableObject {
         }
     }
 
+    /// Which corner, or the middle, each app's windows go to when windows are arranged.
+    var appRegions: AppRegions {
+        get { AppRegions.load(from: defaults) }
+        set {
+            objectWillChange.send()
+            newValue.save(to: defaults)
+        }
+    }
+
+    /// The apps on this Mac that have windows, for the lists in Settings.
+    @Published private(set) var installedApps: [InstalledApp] = []
+
+    /// Reads the app folders again, off the main thread.
+    func refreshInstalledApps() {
+        let chosen = Array(appRegions.chosen.keys)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let apps = InstalledApp.scan(including: chosen)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.installedApps = apps }
+            }
+        }
+    }
+
+    /// Puts every window on the main screen in its app's region. On demand only: from
+    /// the arrange link or the button in Settings.
+    func arrangeWindows(fromSettings: Bool = false) {
+        // The same space from the screen edges as a maximized window, at the user's request.
+        windowArranger.arrange(regions: appRegions, gap: CGFloat(maximizeGap.rawValue), fromThisApp: fromSettings)
+    }
+
+    /// Maximizes every window on every screen, each to its own screen, as the green button
+    /// does. On demand only: from the menu or its link.
+    func maximizeAllWindows() {
+        greenButtonMaximize.gap = CGFloat(maximizeGap.rawValue)
+        let maximize = greenButtonMaximize
+        windowArranger.windowsOnScreens { windows in
+            maximize.maximizeAll(windows)
+        }
+    }
+
     /// Every fix back to how a new install starts.
     func resetToDefaults() {
         objectWillChange.send()
         defaults.removeObject(forKey: MaximizeGap.defaultsKey)
+        defaults.removeObject(forKey: AppRegions.defaultsKey)
         for feature in Feature.allCases { defaults.set(feature.enabledByDefault, forKey: feature.defaultsKey) }
         NSWorkspace.shared.runningApplications.forEach(quitIfReplaced)
         apply()
@@ -122,6 +166,7 @@ final class FeatureController: ObservableObject {
         instantSpaces.stop()
         // The Dock goes back to its own settings whenever this app isn't running.
         instantDock.restore()
+        fitDock.stop()
     }
 
     private func quitIfReplaced(_ app: NSRunningApplication) {
@@ -180,6 +225,9 @@ final class FeatureController: ObservableObject {
         // Needs no permission. Also undoes a previous run's change after a crash.
         sync(.instantDock, running: instantDock.isApplied, trusted: true,
              start: { [instantDock] in instantDock.apply(); return true }, stop: instantDock.restore)
+        // Needs no permission. Off, it also puts back the Dock after a crash while it was on.
+        sync(.fitDock, running: fitDock.isRunning, trusted: true, start: fitDock.start, stop: fitDock.stop)
+        if !isEnabled(.fitDock) { fitDock.restore() }
     }
 
     private func sync(_ feature: Feature, running: Bool, trusted: Bool,

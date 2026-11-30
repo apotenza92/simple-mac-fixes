@@ -13,9 +13,12 @@ A free app that fixes the small things about a Mac that annoy people, especially
 - **Maximize windows**: the green button makes a window fill the screen while keeping the Dock and menu bar. Hold Option when clicking for full screen.
 - **Window previews in the Dock**: point at an app with more than one window to see them all, even minimized and hidden ones and windows on other spaces. The most recent window comes first and is picked already, so clicking the icon goes to it. Scroll on the icon to bring each window forward in turn, or click one to go to it. Rest on a card to see that window in place at its real size; minimized and hidden windows show dimmed, and scrolling onto one only shows it until you click. Close or minimize windows from the preview. The preview's green button does what the window's own does, so it follows the Maximize windows setting.
 - **Open Dock folders in Finder**: hold Option and click a folder in the Dock.
+- **Fit the Dock to the screen** (off until you turn it on): the Dock takes a size that suits the main screen: 32, 48 or 64 points. It does not hide the Dock. Your own Dock settings come back when you turn it off.
 - **Instant Dock** (off until you turn it on): when the Dock is hidden, it appears as soon as you point at it.
 - **Instant space switching** (off until you turn it on): moving between spaces with your keyboard shortcuts happens straight away, without the slide.
 - **Space shortcuts** (under Instant space switching, which needs to be on; off until you turn it on): Control-Option-Command (⌃⌥⌘, often known as Hyper key without Shift) and a number from 1 to 9 goes to that space; ⌃⌥⌘-Tab and ⌃⌥⌘-~ go to the next and previous one, round and round.
+- **Arrange windows**: puts each kind of app in its own corner of its screen, or in the middle, on each screen by itself, with sizes that suit that screen: browsers top left, reading and listening top right, mail and notes bottom left, chat bottom right, and everything else in the middle. Windows of the same kind step out from the corner, so part of each one always shows for you to click. Use Arrange Now in Settings, or open `simplemacfixes://arrange-windows` from Raycast or Shortcuts.
+- **Maximize All Windows**: from the menu bar menu, or open `simplemacfixes://maximize-windows`. Every window is maximized on its own screen, on every screen, as the green button does it, with no animation.
 - **Volume and brightness keys everywhere**: the keys also work with more speakers, audio devices and external monitors.
 
 ## Install
