@@ -101,10 +101,10 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     /// One line that says what the person will see.
     public var detail: String {
         switch self {
-        case .cornerSteps: "Each window touches the corner. Each next one sits a step further along both edges."
-        case .diamond: "Windows sit round a diamond, so each one has a part that shows."
+        case .cornerSteps: "Each window touches the corner. Each next one steps along both edges."
+        case .diamond: "Windows sit round a diamond, so a part of each shows."
         case .diagonal: "Each window sits a step down and to the right of the one before."
-        case .mainAndAround: "Main apps stack in the centre. Other apps sit on their corners and sides."
+        case .mainAndAround: "Main apps stack in the centre. Others sit on their corners and sides."
         }
     }
 

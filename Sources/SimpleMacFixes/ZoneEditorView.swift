@@ -2,8 +2,9 @@ import AppKit
 import ArrangeWindowsFeature
 import SwiftUI
 
-/// The Zones window's content: the list of zones, the form for the chosen zone, a live preview
-/// from the real planner and the zone's apps. Every change goes through `ZoneEditorModel` and is
+/// The Zones window's content: the list of zones on the left; on the right the form for the chosen
+/// zone beside a live preview from the real planner (top half), and the zone's apps (bottom half,
+/// the full width, so each app is one line). Every change goes through `ZoneEditorModel` and is
 /// saved at once (`FeatureController.arrangeSetup`). System controls and colours only, so it
 /// reads in light and dark mode.
 @MainActor
@@ -30,13 +31,17 @@ struct ZoneEditorView: View {
     var body: some View {
         HStack(spacing: 0) {
             zoneList
-                .frame(width: 190)
+                .frame(width: 170)
             Divider()
-            zoneForm
-                .frame(width: 340)
-            Divider()
-            rightColumn
-                .frame(maxWidth: .infinity)
+            // Top: how the zone looks (its settings and the preview). Bottom: its apps, the full
+            // width, so each app is one line.
+            VStack(spacing: 0) {
+                lookArea
+                Divider()
+                appsArea
+                    .frame(maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity)
         }
         .frame(minWidth: ZoneEditorWindowController.leastSize.width,
                minHeight: ZoneEditorWindowController.leastSize.height)
@@ -123,81 +128,24 @@ struct ZoneEditorView: View {
         }
     }
 
-    // MARK: The form
-
-    private var zoneForm: some View {
-        let zone = zone
-        let form = VStack(alignment: .leading, spacing: 8) {
-            FormRow("Name") {
-                NameField(name: zone.name, zoneID: zone.id) { id, name in edit { $0.rename(id: id, to: name) } }
-            }
-            FormRow("Place", alignment: .top) {
-                PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
-            }
-            Divider().padding(.vertical, 2)
-            FormRow("Layout", note: zone.layout.kind.detail) {
-                Picker("Layout", selection: Binding(get: { zone.layout.kind },
-                                                    set: { kind in edit { $0.setLayout(kind, for: zone.id) } })) {
-                    ForEach(ZoneLayoutKind.allCases.filter { $0.isAvailable(at: zone.anchor) }, id: \.self) {
-                        Text($0.title).tag($0)
-                    }
-                }
-                .labelsHidden()
-            }
-            if case .mainAndAround(let values) = zone.layout {
-                FormRow("Cover", note: "How much the other windows cover the main ones") {
-                    ShareSlider(value: values.overlap, range: MainAndAround.overlapRange) { value in
-                        edit { $0.setCover(value, for: zone.id) }
-                    }
-                }
-                FormRow("Size", note: "How large the other windows can be") {
-                    ShareSlider(value: values.aroundShare, range: MainAndAround.aroundShareRange) { value in
-                        edit { $0.setSize(value, for: zone.id) }
-                    }
-                }
-                FormRow("Start at", alignment: .top,
-                        note: "Where the first of the other windows goes, and which way the next ones follow.") {
-                    StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
-                }
-                FormRow("Direction") {
-                    Picker("Direction", selection: Binding(get: { values.direction },
-                                                           set: { direction in edit { $0.setDirection(direction, for: zone.id) } })) {
-                        ForEach(AroundDirection.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden()
-                }
-            }
-            FormRow("Spacing") {
-                Picker("Spacing", selection: Binding(get: { zone.spacing },
-                                                     set: { spacing in edit { $0.setSpacing(spacing, for: zone.id) } })) {
-                    ForEach(ZoneSpacing.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden()
-            }
-            FormRow("Keep in reach",
-                    note: "A part of these windows always shows, also when other zones are in front.") {
-                Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
-                                                      set: { keeps in edit { $0.setKeepsInReach(keeps, for: zone.id) } }))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(16)
-        // Only the zone with the most rows (Main and around) can be taller than the window.
-        return ScrollView { form }
-            .scrollBounceBehavior(.basedOnSize)
-    }
-
-    // MARK: Preview, apps and buttons
+    // MARK: How the zone looks: the form and the preview
 
     private var thisScreenSize: CGSize? {
         NSScreen.screens.first?.visibleFrame.size
     }
 
-    private var rightColumn: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var lookArea: some View {
+        HStack(alignment: .top, spacing: 18) {
+            zoneForm
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            previewColumn
+                .containerRelativeFrame(.horizontal) { width, _ in min(380, max(250, width * 0.27)) }
+        }
+        .padding(16)
+    }
+
+    private var previewColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Preview").font(.headline)
                 Spacer()
@@ -209,7 +157,87 @@ struct ZoneEditorView: View {
             }
             ZonePreview(setup: model.setup, screen: screen.area(thisScreen: thisScreenSize),
                         selected: model.selectedID) { id in edit { $0.select(id) } }
-                .frame(maxHeight: 210)
+        }
+    }
+
+    /// The settings in two narrow columns. Left: Name, Place, Layout and, for Main and around,
+    /// Cover and Size. Right: Start at and Direction (Main and around), Spacing and Keep in reach.
+    private var zoneForm: some View {
+        let zone = zone
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                FormRow("Name") {
+                    NameField(name: zone.name, zoneID: zone.id) { id, name in edit { $0.rename(id: id, to: name) } }
+                }
+                FormRow("Place", alignment: .top) {
+                    PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
+                }
+                FormRow("Layout", note: zone.layout.kind.detail) {
+                    Picker("Layout", selection: Binding(get: { zone.layout.kind },
+                                                        set: { kind in edit { $0.setLayout(kind, for: zone.id) } })) {
+                        ForEach(ZoneLayoutKind.allCases.filter { $0.isAvailable(at: zone.anchor) }, id: \.self) {
+                            Text($0.title).tag($0)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                if case .mainAndAround(let values) = zone.layout {
+                    FormRow("Cover", note: "How much the others cover the main ones") {
+                        ShareSlider(value: values.overlap, range: MainAndAround.overlapRange) { value in
+                            edit { $0.setCover(value, for: zone.id) }
+                        }
+                    }
+                    FormRow("Size", note: "How large the others can be") {
+                        ShareSlider(value: values.aroundShare, range: MainAndAround.aroundShareRange) { value in
+                            edit { $0.setSize(value, for: zone.id) }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 8) {
+                if case .mainAndAround(let values) = zone.layout {
+                    FormRow("Start at", alignment: .top,
+                            note: "Where the first of the other windows goes, and which way the rest follow.") {
+                        StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
+                    }
+                    FormRow("Direction") {
+                        Picker("Direction", selection: Binding(get: { values.direction },
+                                                               set: { direction in edit { $0.setDirection(direction, for: zone.id) } })) {
+                            ForEach(AroundDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                    }
+                }
+                FormRow("Spacing") {
+                    Picker("Spacing", selection: Binding(get: { zone.spacing },
+                                                         set: { spacing in edit { $0.setSpacing(spacing, for: zone.id) } })) {
+                        ForEach(ZoneSpacing.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                }
+                FormRow("Keep in reach",
+                        note: "A part always shows, also when other zones are in front.") {
+                    Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
+                                                          set: { keeps in edit { $0.setKeepsInReach(keeps, for: zone.id) } }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    // MARK: Apps and buttons
+
+    private var appNames: [String: InstalledApp] {
+        Dictionary(features.installedApps.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var appsArea: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Apps").font(.headline)
             appsTable
             HStack {
@@ -219,10 +247,6 @@ struct ZoneEditorView: View {
             }
         }
         .padding(16)
-    }
-
-    private var appNames: [String: InstalledApp] {
-        Dictionary(features.installedApps.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var appsTable: some View {
@@ -270,12 +294,12 @@ struct ZoneEditorView: View {
     }
 
     /// One row of an app, for either kind of list.
-    private func appRow(_ identifier: String, names: [String: InstalledApp], compact: Bool) -> some View {
+    private func appRow(_ identifier: String, names: [String: InstalledApp]) -> some View {
         let zone = zone
         let listed = zone.apps.first { $0.bundleIdentifier == identifier }
         let display = AppDisplay.name(for: identifier, installed: names)
         return ZoneAppRow(identifier: identifier, name: display.name, isInstalled: display.isInstalled,
-                          size: listed?.size, compact: compact,
+                          size: listed?.size,
                           otherZones: model.setup.zones.filter { $0.id != zone.id },
                           // A size lists an app that is not listed yet (the model does).
                           setSize: { size in edit { $0.setAppSize(size, for: identifier, in: zone.id) } },
@@ -290,7 +314,7 @@ struct ZoneEditorView: View {
         let zone = zone
         let rows = model.appIdentifiers(in: zone.id, installed: features.installedApps)
         return List(selection: $selectedApp) {
-            ForEach(rows, id: \.self) { appRow($0, names: names, compact: false) }
+            ForEach(rows, id: \.self) { appRow($0, names: names) }
                 // A drag lists the app in this zone, at the place among the listed apps above.
                 .onMove { source, destination in
                     guard let row = source.first else { return }
@@ -303,7 +327,7 @@ struct ZoneEditorView: View {
             }
         }
         .listStyle(.bordered(alternatesRowBackgrounds: true))
-        .frame(minHeight: 110)
+        .frame(minHeight: 110, maxHeight: .infinity)
         .onDeleteCommand(perform: sortSelectedApp)
     }
 
@@ -317,16 +341,18 @@ struct ZoneEditorView: View {
                                       installed: features.installedApps) }
             return true
         }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(role.title).font(.subheadline.weight(.semibold))
-            Text(role.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2, reservesSpace: true)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(role.title).font(.subheadline.weight(.semibold))
+                Text(role.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             List(selection: $selectedApp) {
                 ForEach(Array(rows.enumerated()), id: \.element) { position, identifier in
                     DropRow(onDrop: { drop($0, before: position) }) {
-                        appRow(identifier, names: names, compact: true)
+                        appRow(identifier, names: names)
                             .draggable(identifier)
                     }
                     .tag(identifier)
@@ -338,12 +364,12 @@ struct ZoneEditorView: View {
                 }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
-            .frame(minHeight: 110)
+            .frame(minHeight: 110, maxHeight: .infinity)
             // Over the empty part of the list: the end of the column.
             .dropDestination(for: String.self) { items, _ in drop(items, before: rows.count) }
             .onDeleteCommand(perform: sortSelectedApp)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func sortSelectedApp() {
@@ -512,7 +538,7 @@ private struct PlaceGlyph: View {
 /// A row of the form: its name beside the control and, when it has one, a line under the control
 /// that says what it does.
 private struct FormRow<Content: View>: View {
-    static var labelWidth: CGFloat { 104 }
+    static var labelWidth: CGFloat { 84 }
     let label: String
     let alignment: VerticalAlignment
     let note: String?
@@ -528,7 +554,7 @@ private struct FormRow<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: alignment, spacing: 10) {
+            HStack(alignment: alignment, spacing: 8) {
                 Text(label)
                     .multilineTextAlignment(.trailing)
                     .frame(width: Self.labelWidth, alignment: .trailing)
@@ -541,7 +567,7 @@ private struct FormRow<Content: View>: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, Self.labelWidth + 10)
+                    .padding(.leading, Self.labelWidth + 8)
             }
         }
     }
@@ -580,14 +606,13 @@ private struct DropRow<Content: View>: View {
 }
 
 /// One app of a zone: its icon and name, a size menu and a ⋯ menu with Move to and, for a listed
-/// app, Let It Sort Itself. A size lists an app that is not listed yet. In a column of Main and
-/// around (`compact`) the size menu and the ⋯ menu go under the name, since a column is narrow.
+/// app, Let It Sort Itself. A size lists an app that is not listed yet. It is always one line:
+/// the name takes the room that is left and is cut short only when it must be.
 private struct ZoneAppRow: View {
     let identifier: String
     let name: String
     let isInstalled: Bool
     let size: ZoneWindowSize?
-    let compact: Bool
     let otherZones: [Zone]
     let setSize: (ZoneWindowSize?) -> Void
     let moveTo: (Zone.ID) -> Void
@@ -596,21 +621,10 @@ private struct ZoneAppRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(nsImage: AppDisplay.icon(for: identifier)).resizable().frame(width: 20, height: 20)
-            if compact {
-                VStack(alignment: .leading, spacing: 1) {
-                    nameLine
-                    HStack(spacing: 0) {
-                        sizeMenu
-                        Spacer(minLength: 0)
-                        moreMenu
-                    }
-                }
-            } else {
-                nameLine
-                Spacer(minLength: 4)
-                sizeMenu
-                moreMenu
-            }
+            nameLine
+            Spacer(minLength: 4)
+            sizeMenu
+            moreMenu
         }
         .contextMenu { actions }
     }
@@ -629,6 +643,7 @@ private struct ZoneAppRow: View {
             Text(name).lineLimit(1).truncationMode(.tail)
             if !isInstalled {
                 Text("Not installed").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .fixedSize().layoutPriority(1)
             }
         }
     }
