@@ -2,11 +2,12 @@ import AppKit
 import ArrangeWindowsFeature
 import SwiftUI
 
-/// The Zones window's content: the list of zones on the left; on the right the form for the chosen
-/// zone beside a live preview from the real planner (top half), and the zone's apps (bottom half,
-/// the full width, so each app is one line). Every change goes through `ZoneEditorModel` and is
-/// saved at once (`FeatureController.arrangeSetup`). System controls and colours only, so it
-/// reads in light and dark mode.
+/// The Zones window's content, in three areas: the list of zones on the left; in the middle the
+/// form for the chosen zone with its apps under it (a Main and around zone stacks its Main and
+/// Around lists, so each row is one line with the full width); on the right a large live preview
+/// of the windows that are open now, placed by the real planner (`LivePreview`). Every change goes
+/// through `ZoneEditorModel` and is saved at once (`FeatureController.arrangeSetup`). System
+/// controls and colours only, so it reads in light and dark mode.
 @MainActor
 struct ZoneEditorView: View {
     @ObservedObject var features: FeatureController
@@ -17,6 +18,8 @@ struct ZoneEditorView: View {
     @State private var showsAddApp = false
     @State private var deletion: (id: Zone.ID, note: ZoneEditorModel.DeletionNote)?
     @State private var confirmsRestore = false
+    @StateObject private var openWindows = OpenWindowsSource()
+    @Environment(\.controlActiveState) private var activeState
 
     init(features: FeatureController, defaults: UserDefaults = .standard) {
         self.features = features
@@ -33,15 +36,19 @@ struct ZoneEditorView: View {
             zoneList
                 .frame(width: 170)
             Divider()
-            // Top: how the zone looks (its settings and the preview). Bottom: its apps, the full
-            // width, so each app is one line.
+            // Middle: the zone's settings, then its apps.
             VStack(spacing: 0) {
-                lookArea
+                zoneForm
+                    .padding(16)
                 Divider()
                 appsArea
                     .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity)
+            Divider()
+            previewColumn
+                .padding(16)
+                .containerRelativeFrame(.horizontal) { width, _ in min(720, max(420, width * 0.38)) }
         }
         .frame(minWidth: ZoneEditorWindowController.leastSize.width,
                minHeight: ZoneEditorWindowController.leastSize.height)
@@ -49,7 +56,12 @@ struct ZoneEditorView: View {
         .onReceive(features.objectWillChange) { _ in
             DispatchQueue.main.async { syncFromSettings() }
         }
-        .onAppear { syncFromSettings() }
+        .onAppear { syncFromSettings(); openWindows.read() }
+        // The open windows are read again when the window comes to the front, and every 2 s while it is.
+        .onChange(of: activeState) { _, state in if state == .key { openWindows.read() } }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            if activeState == .key { openWindows.read() }
+        }
         .alert(deletion?.note.title ?? "", isPresented: Binding(get: { deletion != nil },
                                                                  set: { if !$0 { deletion = nil } })) {
             Button("Delete", role: .destructive) {
@@ -134,16 +146,6 @@ struct ZoneEditorView: View {
         NSScreen.screens.first?.visibleFrame.size
     }
 
-    private var lookArea: some View {
-        HStack(alignment: .top, spacing: 18) {
-            zoneForm
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            previewColumn
-                .containerRelativeFrame(.horizontal) { width, _ in min(380, max(250, width * 0.27)) }
-        }
-        .padding(16)
-    }
-
     private var previewColumn: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -155,8 +157,16 @@ struct ZoneEditorView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            ZonePreview(setup: model.setup, screen: screen.area(thisScreen: thisScreenSize),
-                        selected: model.selectedID) { id in edit { $0.select(id) } }
+            LivePreview(setup: model.setup, screen: screen.area(thisScreen: thisScreenSize),
+                        windows: openWindows.windows, installed: features.installedApps,
+                        selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } }) { id in
+                edit { $0.select(id) }
+            }
+            Text("Your open windows, placed as Arrange Now would place them. A zone with no open window shows faint examples.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
     }
 
@@ -257,7 +267,7 @@ struct ZoneEditorView: View {
                 // Two columns: the order in each is the priority (Main: the first is in front;
                 // Around: the first takes the first place round the main windows).
                 let columns = model.columns(in: zone.id, installed: features.installedApps)
-                HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach([AppRole.main, AppRole.around], id: \.self) { role in
                         roleColumn(role, rows: columns.rows(role), names: names)
                     }

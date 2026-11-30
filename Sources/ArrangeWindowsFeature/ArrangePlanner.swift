@@ -85,6 +85,24 @@ public enum ArrangePlanner {
             public let trimmed: CGRect
             /// The corner of the place that no other window of the zone covers.
             public let freeCorner: WindowLayout.Corner
+            /// What the window is in its zone (the Zones window's labels).
+            public let role: Role
+            /// Its place in the zone's order, counted from 0: for a main window the stack's order (0 is
+            /// the one lowest and in front); for an around window the place round the main windows
+            /// (0 is the first place from Start at); for the other layouts the order of the places
+            /// (0 is the lowest, in front). The order is read from the plan, so a label never counts
+            /// it again.
+            public let order: Int
+        }
+
+        /// What a window is in its zone.
+        public enum Role: Sendable, Equatable {
+            /// A place of a zone with steps, a diamond or a diagonal.
+            case place
+            /// A main window of a Main and around zone.
+            case main
+            /// A window round the main windows.
+            case around
         }
 
         /// A group of windows to raise, back to front.
@@ -110,6 +128,11 @@ public enum ArrangePlanner {
         var corner: WindowLayout.Corner
         /// The zone's index in the setup.
         var zone: Int
+        var role: Plan.Role = .place
+        /// See `Plan.Target.order`. A main window's is counted in its own middle until the plan is done.
+        var order = 0
+        /// The middle that the window is in (a Main and around zone on an ultrawide has two).
+        var middle = 0
     }
 
     /// The plan for the windows of one screen. `area` is the usable part of the screen (without
@@ -160,7 +183,7 @@ public enum ArrangePlanner {
                 ? protected.filter { $0.zone != target.zone }.map(\.area) : allProtected
             return Plan.Target(id: target.id, zone: zones[target.zone].id, frame: target.frame,
                                trimmed: WindowLayout.trim(target.frame, avoiding: avoiding),
-                               freeCorner: target.corner)
+                               freeCorner: target.corner, role: target.role, order: target.order)
         }
         // A group already in its order is not raised again. Raising a group brings it in front of
         // the later zones, so the last zone of the setup is raised again after any earlier group
@@ -196,7 +219,8 @@ public enum ArrangePlanner {
         for (position, entry) in entries.enumerated() {
             let slot = slots[assignment[position]]
             placed.append(Placed(id: entry.id, frame: WindowLayout.frame(of: sizes[position], in: slot),
-                                 corner: slot.freeCorner, zone: index))
+                                 corner: slot.freeCorner, zone: index, role: .place,
+                                 order: lowestFirst.firstIndex(of: assignment[position]) ?? position))
             free.append(slot.freeArea)
         }
         // Apps with no place first (at the back), then the last in the order, so the first
@@ -310,8 +334,10 @@ public enum ArrangePlanner {
                 let a = entries[$0].app.mainRank ?? .max, b = entries[$1].app.mainRank ?? .max
                 return a != b ? a > b : entries[$0].depth > entries[$1].depth
             }
+            // The last of the back-first stack is lowest and in front: main window 1.
             for (position, index) in backFirst.enumerated() {
-                targets.append(Placed(id: entries[index].id, frame: stack[position].frame, corner: .topLeft, zone: zone))
+                targets.append(Placed(id: entries[index].id, frame: stack[position].frame, corner: .topLeft, zone: zone,
+                                      role: .main, order: backFirst.count - 1 - position, middle: middle))
             }
             // Every app, Finder too, fills the places in their order (the user's choice).
             var slotFor: [Int: Int] = [:]
@@ -325,10 +351,13 @@ public enum ArrangePlanner {
             for (position, index) in others.enumerated() {
                 guard let slotIndex = slotFor[position] else { continue }
                 let slot = star.satellites[slotIndex]
+                // Two middles share the other windows in turn, the right one first (hull 1's).
+                let alternates = split && hullApps.count >= 2
+                let number = alternates ? slotIndex * 2 + (middle == 1 ? 0 : 1) : slotIndex
                 targets.append(Placed(id: entries[index].id,
                                       frame: grown(slot, to: [entries[index].app.least, entries[index].keptSize],
                                                    in: inner),
-                                      corner: slot.freeCorner, zone: zone))
+                                      corner: slot.freeCorner, zone: zone, role: .around, order: number, middle: middle))
                 free.append(slot.freeArea)
             }
             if middle == 0 {
@@ -336,6 +365,15 @@ public enum ArrangePlanner {
             }
             // The order front to back of the hulls stays as it was, in front of the others.
             raise += others.map { entries[$0] } + backFirst.map { entries[$0] }
+        }
+        // Main windows are counted across the middles: the right middle's first when there are two
+        // hulls or more (hull 1 is there), else in the middles' order.
+        let middleOrder = split && hullApps.count >= 2 ? Array(middles.indices.reversed()) : Array(middles.indices)
+        var offset = 0
+        for middle in middleOrder {
+            let mains = targets.indices.filter { targets[$0].role == .main && targets[$0].middle == middle }
+            for index in mains { targets[index].order += offset }
+            offset += mains.count
         }
         return (targets, free, raise)
     }

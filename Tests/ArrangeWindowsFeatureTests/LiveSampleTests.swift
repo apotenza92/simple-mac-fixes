@@ -1,0 +1,239 @@
+import CoreGraphics
+import XCTest
+@testable import ArrangeWindowsFeature
+
+/// The Zones window's live preview: open windows planned by the real planner, with their order
+/// labels read from the plan.
+final class LiveSampleTests: XCTestCase {
+    private func window(_ id: String, _ name: String, category: String? = nil, browser: Bool = false) -> OpenWindow {
+        OpenWindow(app: AppInfo(bundleIdentifier: id, category: category, isBrowser: browser), name: name)
+    }
+
+    private var t3: OpenWindow { window("com.t3tools.t3code", "T3 Code") }
+    private var claude: OpenWindow { window("com.anthropic.claudefordesktop", "Claude") }
+    private var finder: OpenWindow { window("com.apple.finder", "Finder") }
+    private var mail: OpenWindow { window("com.apple.mail", "Mail") }
+    private var messages: OpenWindow {
+        window("com.apple.MobileSMS", "Messages", category: "public.app-category.social-networking")
+    }
+    private var whatsapp: OpenWindow {
+        window("net.whatsapp.WhatsApp", "WhatsApp", category: "public.app-category.social-networking")
+    }
+
+    private let large = ZoneSample.sampleScreen
+    private let wide = CGRect(x: 0, y: 0, width: 3440, height: 1336)
+
+    private func middle(of sample: LiveSample) throws -> LiveSample.Block {
+        try XCTUnwrap(sample.blocks.first { $0.zone.id == "middle" })
+    }
+
+    private func item(_ label: String, in block: LiveSample.Block) throws -> LiveSample.Item {
+        try XCTUnwrap(block.items.first { $0.label.title == label }, label)
+    }
+
+    private func setup(start: AroundStart? = nil, direction: AroundDirection? = nil) -> ArrangeSetup {
+        var setup = ArrangeSetup.standard
+        let index = setup.zones.firstIndex { $0.id == "middle" }!
+        if case .mainAndAround(var values) = setup.zones[index].layout {
+            if let start { values.start = start }
+            if let direction { values.direction = direction }
+            setup.zones[index].layout = .mainAndAround(values)
+        }
+        return setup
+    }
+
+    // MARK: Order labels follow the planner
+
+    func testDefaultAroundOrderGoesClockwiseFromTheTopRight() throws {
+        let sample = LiveSample.make(setup: .standard, screen: large,
+                                     windows: [t3, claude, finder, finder])
+        let block = try middle(of: sample)
+        let main = try item("Main 1", in: block)
+        let first = try item("Around 1", in: block), second = try item("Around 2", in: block)
+        let third = try item("Around 3", in: block)
+        // The default start is the top right, clockwise: top right, bottom right, bottom left.
+        XCTAssertGreaterThan(first.frame.midX, main.frame.midX)
+        XCTAssertLessThan(first.frame.midY, main.frame.midY)
+        XCTAssertGreaterThan(second.frame.midX, main.frame.midX)
+        XCTAssertGreaterThan(second.frame.midY, main.frame.midY)
+        XCTAssertLessThan(third.frame.midX, main.frame.midX)
+        XCTAssertGreaterThan(third.frame.midY, main.frame.midY)
+    }
+
+    func testAround1IsTheBottomLeftCornerForStartBottomLeftAnticlockwise() throws {
+        let sample = LiveSample.make(setup: setup(start: .bottomLeft, direction: .anticlockwise), screen: large,
+                                     windows: [t3, claude, finder, finder])
+        let block = try middle(of: sample)
+        let main = try item("Main 1", in: block)
+        let first = try item("Around 1", in: block), second = try item("Around 2", in: block)
+        let third = try item("Around 3", in: block)
+        XCTAssertLessThan(first.frame.midX, main.frame.midX)
+        XCTAssertGreaterThan(first.frame.midY, main.frame.midY)
+        // Anticlockwise from the bottom left: the bottom right, then the top right.
+        XCTAssertGreaterThan(second.frame.midX, main.frame.midX)
+        XCTAssertGreaterThan(second.frame.midY, main.frame.midY)
+        XCTAssertGreaterThan(third.frame.midX, main.frame.midX)
+        XCTAssertLessThan(third.frame.midY, main.frame.midY)
+    }
+
+    func testEveryAroundOrderChangesWithStartAtAndDirection() throws {
+        let windows = [t3, claude, finder, finder, mail]
+        for start in AroundStart.allCases {
+            for direction in AroundDirection.allCases {
+                let block = try middle(of: LiveSample.make(setup: setup(start: start, direction: direction),
+                                                          screen: large, windows: windows))
+                let arounds = block.items.filter { $0.label.role == .around }
+                XCTAssertEqual(arounds.map(\.label.number).sorted(), Array(1...arounds.count), "\(start) \(direction)")
+                // The numbers are the places of the round: no two windows have the same one.
+                XCTAssertEqual(Set(arounds.map(\.label.number)).count, arounds.count)
+            }
+        }
+    }
+
+    func testTheStackOfMainWindowsNumbersTheFrontOneFirst() throws {
+        var setup = ArrangeSetup.standard
+        let index = setup.zones.firstIndex { $0.id == "middle" }!
+        setup.zones[index].apps = [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main),
+                                   ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main)]
+        let block = try middle(of: LiveSample.make(setup: setup, screen: large, windows: [claude, t3, finder]))
+        let one = try item("Main 1", in: block), two = try item("Main 2", in: block)
+        XCTAssertEqual(one.appName, "T3 Code")
+        XCTAssertEqual(two.appName, "Claude")
+        // Main 1 is lowest and in front: the last window of the block.
+        XCTAssertEqual(block.items.last, one)
+        XCTAssertGreaterThan(one.frame.minY, two.frame.minY)
+    }
+
+    func testOnAVeryWideScreenTheMainWindowsSplitAndTheLabelsShowIt() throws {
+        var setup = ArrangeSetup.standard
+        let index = setup.zones.firstIndex { $0.id == "middle" }!
+        setup.zones[index].apps = [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main),
+                                   ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main)]
+        let block = try middle(of: LiveSample.make(setup: setup, screen: wide,
+                                                  windows: [t3, claude, finder, finder, mail]))
+        let main1 = try item("Main 1", in: block), main2 = try item("Main 2", in: block)
+        // Main 1 is in the right middle, Main 2 in the left one.
+        XCTAssertGreaterThan(main1.frame.midX, wide.midX)
+        XCTAssertLessThan(main2.frame.midX, wide.midX)
+        // The around windows share the middles in turn, the right one first.
+        let around1 = try item("Around 1", in: block), around2 = try item("Around 2", in: block)
+        XCTAssertGreaterThan(around1.frame.midX, wide.midX)
+        XCTAssertLessThan(around2.frame.midX, wide.midX)
+    }
+
+    func testOtherLayoutsNumberTheListOrderFromOne() throws {
+        let sample = LiveSample.make(setup: .standard, screen: large, windows: [whatsapp, messages])
+        let block = try XCTUnwrap(sample.blocks.first { $0.zone.id == "bottomRight" })
+        XCTAssertEqual(block.items.map(\.label.role), [.place, .place])
+        // The standard list is Messages, Messenger, WhatsApp, Signal: Messages is 1.
+        XCTAssertEqual(block.items.first { $0.appName == "Messages" }?.label.number, 1)
+        XCTAssertEqual(block.items.first { $0.appName == "WhatsApp" }?.label.number, 2)
+        XCTAssertEqual(block.items.last?.appName, "Messages")   // 1 is in front
+        XCTAssertEqual(OrderLabel(role: .place, number: 2).title, "2")
+    }
+
+    func testPlannerReportsRoleAndOrderForEveryTarget() {
+        let setup = ArrangeSetup.standard
+        let zones = AppZones(setup: setup)
+        let apps = [t3, claude, finder, messages]
+        let entries = apps.enumerated().map { index, window in
+            PlanEntry(id: index, frame: .zero, depth: index,
+                      app: PlanApp(info: window.app, zones: zones, screen: large.size))
+        }
+        let plan = ArrangePlanner.plan(entries: entries, area: large, gap: 16, setup: setup)
+        XCTAssertEqual(plan.targets.count, 4)
+        XCTAssertEqual(plan.targets.first { $0.id == 0 }?.role, .main)
+        XCTAssertEqual(plan.targets.first { $0.id == 0 }?.order, 0)
+        XCTAssertEqual(plan.targets.first { $0.id == 1 }?.role, .around)
+        XCTAssertEqual(plan.targets.first { $0.id == 3 }?.role, .place)
+    }
+
+    func testLabelsShortForm() {
+        XCTAssertEqual(OrderLabel(role: .main, number: 1).title, "Main 1")
+        XCTAssertEqual(OrderLabel(role: .main, number: 1).shortTitle, "M1")
+        XCTAssertEqual(OrderLabel(role: .around, number: 2).title, "Around 2")
+        XCTAssertEqual(OrderLabel(role: .around, number: 2).shortTitle, "A2")
+        XCTAssertEqual(OrderLabel(role: .place, number: 3).shortTitle, "3")
+    }
+
+    // MARK: Windows and samples
+
+    func testEveryOpenWindowIsPlannedInsideTheScreen() {
+        for area in [large, wide, CGRect(origin: .zero, size: AppProfiles.compactArea)] {
+            let sample = LiveSample.make(setup: .standard, screen: area,
+                                         windows: [t3, claude, finder, finder, mail, messages, whatsapp])
+            let all = sample.blocks.flatMap(\.items)
+            XCTAssertEqual(all.count, 7)
+            XCTAssertFalse(all.contains(where: \.isSample))
+            for item in all {
+                XCTAssertTrue(area.insetBy(dx: -0.5, dy: -0.5).contains(item.frame), "\(item.appName) \(item.frame)")
+            }
+        }
+    }
+
+    func testAZoneWithNoOpenWindowShowsSamplesFromItsListedApps() throws {
+        var setup = ArrangeSetup.standard
+        let index = setup.zones.firstIndex { $0.id == "topLeft" }!
+        setup.zones[index].apps = [ZoneApp(bundleIdentifier: "com.example.one"),
+                                   ZoneApp(bundleIdentifier: "com.example.two"),
+                                   ZoneApp(bundleIdentifier: "com.example.three")]
+        let sample = LiveSample.make(setup: setup, screen: large, windows: [mail])
+        let topLeft = try XCTUnwrap(sample.blocks.first { $0.zone.id == "topLeft" })
+        XCTAssertEqual(topLeft.items.count, 2)
+        XCTAssertTrue(topLeft.items.allSatisfy(\.isSample))
+        XCTAssertEqual(Set(topLeft.items.map(\.appName)), ["one", "two"])
+        // A zone with an open window shows that window only.
+        let bottomLeft = try XCTUnwrap(sample.blocks.first { $0.zone.id == "bottomLeft" })
+        XCTAssertEqual(bottomLeft.items.map(\.appName), ["Mail"])
+        XCTAssertFalse(bottomLeft.items[0].isSample)
+    }
+
+    func testAZoneWithNothingListedTakesSamplesFromTheAppsThatSortThere() throws {
+        let installed = [
+            InstalledApp(name: "Claude", info: claude.app),
+            InstalledApp(name: "T3 Code", info: t3.app),
+            InstalledApp(name: "Finder", info: finder.app),
+        ]
+        let sample = LiveSample.make(setup: .standard, screen: large, windows: [], installed: installed)
+        let block = try middle(of: sample)
+        // A Main and around zone shows one main and one around window.
+        XCTAssertEqual(block.items.count, 2)
+        XCTAssertTrue(block.items.allSatisfy(\.isSample))
+        XCTAssertEqual(Set(block.items.map(\.label.role)), [.main, .around])
+    }
+
+    func testNoWindowsAndNoAppsGiveOnlyTheListedAppsAsSamples() {
+        var setup = ArrangeSetup.standard
+        for index in setup.zones.indices { setup.zones[index].apps = [] }
+        XCTAssertTrue(LiveSample.make(setup: setup, screen: large, windows: []).blocks.isEmpty)
+        // The standard lists name apps (Mail, Messages…), so those zones show faint samples.
+        let blocks = LiveSample.make(setup: .standard, screen: large, windows: []).blocks
+        XCTAssertFalse(blocks.isEmpty)
+        XCTAssertTrue(blocks.flatMap(\.items).allSatisfy(\.isSample))
+    }
+
+    func testTheSampleFollowsTheSetupBeingEdited() throws {
+        let before = LiveSample.make(setup: .standard, screen: large, windows: [t3, claude, finder, finder])
+        let after = LiveSample.make(setup: setup(start: .bottomLeft, direction: .anticlockwise), screen: large,
+                                    windows: [t3, claude, finder, finder])
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(LiveSample.make(setup: .standard, screen: large, windows: [t3]),
+                       LiveSample.make(setup: .standard, screen: large, windows: [t3]))
+    }
+
+    func testAZoneKeepsAtMostSomeWindows() throws {
+        let many = Array(repeating: finder, count: LiveSample.mostWindowsInAZone + 8)
+        let block = try middle(of: LiveSample.make(setup: .standard, screen: large, windows: many))
+        XCTAssertEqual(block.items.count, LiveSample.mostWindowsInAZone)
+    }
+
+    func testWhichWindowsCount() {
+        XCTAssertTrue(OpenWindow.isOrdinary(layer: 0, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)))
+        XCTAssertFalse(OpenWindow.isOrdinary(layer: 25, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)))
+        XCTAssertFalse(OpenWindow.isOrdinary(layer: 0, alpha: 0, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)))
+        XCTAssertFalse(OpenWindow.isOrdinary(layer: 0, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 60, height: 30)))
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        XCTAssertTrue(OpenWindow.belongs(CGRect(x: 900, y: 100, width: 300, height: 300), to: screen) == false)
+        XCTAssertTrue(OpenWindow.belongs(CGRect(x: 500, y: 100, width: 300, height: 300), to: screen))
+    }
+}
