@@ -76,7 +76,9 @@ extension BoundedContextResolverTests {
         var start = Date()
         _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false)
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
-        Thread.sleep(forTimeInterval: 0.2)
+        // Until the slow app has answered the first question (at 0.25 s), with room to spare:
+        // while it is still busy, the next question does not wait at all.
+        Thread.sleep(forTimeInterval: 0.4)
 
         start = Date()
         _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false, waitsLonger: true)
