@@ -334,19 +334,21 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(star.satellites[0].frame.maxX, laptop.maxX)
     }
 
-    func testTheStarFillsCornersFirstThenSides() {
+    func testTheStarFillsOneRoundClockwiseFromTheTopRight() {
         let hull = CGSize(width: 1440, height: 860)
         let star = WindowLayout.star(hull: hull, satellite: hull, count: 6, in: area)
         let h = star.hull
         let s = star.satellites.map(\.frame)
-        // The corners clockwise from the top right, then the right side and the left side.
+        // One unbroken round: top right, right, bottom right, bottom left, left, top left.
         XCTAssertTrue(s[0].maxX > h.maxX && s[0].minY < h.minY, "top right")
-        XCTAssertTrue(s[1].maxX > h.maxX && s[1].maxY > h.maxY, "bottom right")
-        XCTAssertTrue(s[2].minX < h.minX && s[2].maxY > h.maxY, "bottom left")
-        XCTAssertTrue(s[3].minX < h.minX && s[3].minY < h.minY, "top left")
+        XCTAssertTrue(s[1].maxX > h.maxX && abs(s[1].midY - h.midY) < h.height / 4, "right")
+        XCTAssertTrue(s[2].maxX > h.maxX && s[2].maxY > h.maxY, "bottom right")
+        XCTAssertTrue(s[3].minX < h.minX && s[3].maxY > h.maxY, "bottom left")
+        XCTAssertTrue(s[4].minX < h.minX && abs(s[4].midY - h.midY) < h.height / 4, "left")
+        XCTAssertTrue(s[5].minX < h.minX && s[5].minY < h.minY, "top left")
         // Sides stick out further than the corners.
-        XCTAssertGreaterThan(s[4].maxX, s[0].maxX)
-        XCTAssertLessThan(s[5].minX, s[3].minX)
+        XCTAssertGreaterThan(s[1].maxX, s[0].maxX)
+        XCTAssertLessThan(s[4].minX, s[5].minX)
         // Windows round the hull are smaller than it.
         XCTAssertLessThan(s[0].width, h.width)
         XCTAssertEqual(h.midX, area.midX, accuracy: 2)

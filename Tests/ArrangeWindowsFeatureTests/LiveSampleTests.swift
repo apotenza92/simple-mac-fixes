@@ -55,12 +55,12 @@ final class LiveSampleTests: XCTestCase {
         let main = try item("Main 1", in: block)
         let first = try item("Around 1", in: block), second = try item("Around 2", in: block)
         let third = try item("Around 3", in: block)
-        // The default start is the top right, clockwise: top right, bottom right, bottom left.
+        // The default start is the top right, clockwise: top right, right, bottom right.
         XCTAssertGreaterThan(first.frame.midX, main.frame.midX)
         XCTAssertLessThan(first.frame.midY, main.frame.midY)
-        XCTAssertGreaterThan(second.frame.midX, main.frame.midX)
-        XCTAssertGreaterThan(second.frame.midY, main.frame.midY)
-        XCTAssertLessThan(third.frame.midX, main.frame.midX)
+        XCTAssertGreaterThan(second.frame.maxX, main.frame.maxX)
+        XCTAssertLessThan(abs(second.frame.midY - main.frame.midY), main.frame.height / 4)
+        XCTAssertGreaterThan(third.frame.midX, main.frame.midX)
         XCTAssertGreaterThan(third.frame.midY, main.frame.midY)
     }
 
@@ -73,11 +73,11 @@ final class LiveSampleTests: XCTestCase {
         let third = try item("Around 3", in: block)
         XCTAssertLessThan(first.frame.midX, main.frame.midX)
         XCTAssertGreaterThan(first.frame.midY, main.frame.midY)
-        // Anticlockwise from the bottom left: the bottom right, then the top right.
+        // Anticlockwise from the bottom left: the bottom right, then the right side.
         XCTAssertGreaterThan(second.frame.midX, main.frame.midX)
         XCTAssertGreaterThan(second.frame.midY, main.frame.midY)
-        XCTAssertGreaterThan(third.frame.midX, main.frame.midX)
-        XCTAssertLessThan(third.frame.midY, main.frame.midY)
+        XCTAssertGreaterThan(third.frame.maxX, main.frame.maxX)
+        XCTAssertLessThan(abs(third.frame.midY - main.frame.midY), main.frame.height / 4)
     }
 
     func testEveryAroundOrderChangesWithStartAtAndDirection() throws {

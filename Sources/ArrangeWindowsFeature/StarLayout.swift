@@ -30,42 +30,33 @@ extension WindowLayout {
 
     public struct Star: Equatable, Sendable {
         public let hull: CGRect
-        /// In the order the places fill: the four corners clockwise from the top right, the two
-        /// sides, then again further out.
+        /// In the order the places fill: one round of the six places from the start, then again
+        /// further out.
         public let satellites: [Slot]
         /// The place of each satellite.
         public let places: [StarPlace]
     }
 
-    /// The places windows go round the hull, in the order they fill. A corner or a side start
-    /// goes first; top and bottom only begin the round, at the next corner in `direction`. The
-    /// corners that are left follow in `direction`, then the sides that are left, the one next to
-    /// the first corner first (for a side start, the other side). The defaults (top right,
-    /// clockwise) are the order the app always had.
+    /// The places windows go round the hull, in the order they fill: one unbroken round of the
+    /// six places in `direction` (the owner's request), clockwise top right, right, bottom right,
+    /// bottom left, left, top left. A corner or a side start goes first; top and bottom have no
+    /// place, so they begin the round at the next corner in `direction`.
     public static func places(hulls: Int, start: AroundStart = .topRight,
                               direction: AroundDirection = .clockwise) -> [StarPlace] {
-        let corners: [StarPlace] = [.topRight, .bottomRight, .bottomLeft, .topLeft]
+        let ring: [StarPlace] = [.topRight, .right, .bottomRight, .bottomLeft, .left, .topLeft]
         let clockwise = direction == .clockwise
-        // The first corner of the round: the start itself, or the next corner in the direction.
         let first: Int = switch start {
         case .topRight: 0
-        case .bottomRight: 1
-        case .bottomLeft: 2
-        case .topLeft: 3
-        case .top: clockwise ? 0 : 3
-        case .right: clockwise ? 1 : 0
-        case .bottom: clockwise ? 2 : 1
-        case .left: clockwise ? 3 : 2
+        case .right: 1
+        case .bottomRight: 2
+        case .bottomLeft: 3
+        case .left: 4
+        case .topLeft: 5
+        case .top: clockwise ? 0 : 5
+        case .bottom: clockwise ? 3 : 2
         }
-        let turn = clockwise ? 1 : corners.count - 1
-        let round = (0..<corners.count).map { corners[(first + $0 * turn) % corners.count] }
-        switch start {
-        case .right: return [.right] + round + [.left]
-        case .left: return [.left] + round + [.right]
-        default:
-            let rightFirst = round[0] == .topRight || round[0] == .bottomRight
-            return round + (rightFirst ? [.right, .left] : [.left, .right])
-        }
+        let turn = clockwise ? 1 : ring.count - 1
+        return (0..<ring.count).map { ring[(first + $0 * turn) % ring.count] }
     }
 
     /// The largest a window round the hull can be, as a share of the hull, so the hull stays the
@@ -81,7 +72,7 @@ extension WindowLayout {
     /// window round the hull can be as a share of it (UI: Cover and Size), and `step` how far out
     /// each round goes (the zone's spacing).
     public static func star(hull: CGSize, satellite: CGSize, count: Int, in area: CGRect,
-                            gap: CGFloat = margin, places cycle: [StarPlace] = StarPlace.allCases,
+                            gap: CGFloat = margin, places cycle: [StarPlace] = places(hulls: 1),
                             screen: CGSize? = nil, overlap: CGFloat = WindowLayout.overlap,
                             aroundShare: CGFloat = WindowLayout.satelliteShare, step: CGSize = WindowLayout.step) -> Star {
         // Shapes count against the whole screen, also for one of several middles (Main slots).

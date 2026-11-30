@@ -119,14 +119,23 @@ final class ZoneEngineTests: XCTestCase {
                     let inner = roomRect.insetBy(dx: 8, dy: 8)
                     for apps in groups {
                         for count in 1...apps.count {
-                            let frames = plan(Array(apps.prefix(count)), area: screen.area, setup: setup)
-                                .targets.map(\.trimmed)
+                            let result = plan(Array(apps.prefix(count)), area: screen.area, setup: setup)
+                            let frames = result.targets.map(\.trimmed)
+                            // Front to back after the arrange: the raised group's last window is in front.
+                            let raised = result.raiseGroups.last?.ids ?? []
+                            func inFront(_ a: Int, of b: Int) -> Bool {
+                                let ia = raised.firstIndex(of: result.targets[a].id), ib = raised.firstIndex(of: result.targets[b].id)
+                                guard let ia, let ib else { return true }
+                                return ia > ib
+                            }
                             let label = "\(screen.name) \(room) \(anchor) \(count) of \(apps.map { $0.bundleIdentifier ?? "" })"
                             for (index, frame) in frames.enumerated() {
                                 XCTAssertTrue(inner.contains(frame), "\(label): \(frame) is outside the room")
                                 let mains = apps.prefix(count).filter(AppProfiles.isHull).count
                                 guard roomRect.width >= (mains >= 2 ? 2560 : 1920), roomRect.height >= 1000 else { continue }
-                                let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
+                                // Only the windows in front of it can hide it.
+                                let others = frames.enumerated().filter { $0.offset != index && inFront($0.offset, of: index) }
+                                    .map(\.element)
                                 let shows = handles(of: frame).contains { point in !others.contains { $0.contains(point) } }
                                 XCTAssertTrue(shows, "\(label): window \(index) has no part to click")
                             }
