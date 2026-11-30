@@ -49,8 +49,9 @@ public struct ZoneEditorModel: Equatable, Sendable {
     // MARK: Zones
 
     /// Adds "New zone" at the first free place (a corner first), with Diamond, normal spacing,
-    /// medium size and no kinds, just before the last zone, so the last zone (Middle in the
-    /// standard setup) stays in front. Chooses it.
+    /// the whole screen as its room, the size for other apps that its place gives
+    /// (`ZoneWindowSize.usual(at:)`) and no kinds, just before the last zone, so the last zone
+    /// (Middle in the standard setup) stays in front. Chooses it.
     @discardableResult
     public mutating func addZone() -> Zone.ID {
         let used = Set(setup.zones.map(\.anchor))
@@ -65,7 +66,8 @@ public struct ZoneEditorModel: Equatable, Sendable {
             name = "\(Self.newZoneName) \(copy)"
             copy += 1
         }
-        setup.zones.insert(Zone(id: id, name: name, anchor: anchor, layout: .diamond, otherAppsSize: .medium),
+        setup.zones.insert(Zone(id: id, name: name, anchor: anchor, room: .wholeScreen, layout: .diamond,
+                              otherAppsSize: .usual(at: anchor)),
                            at: max(setup.zones.count - 1, 0))
         commit()
         selectedID = id
@@ -122,13 +124,16 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     // MARK: A zone's place and layout
 
-    /// Sets the place. A layout of Steps into the corner changes to Diamond on a place that is not a corner.
+    /// Sets the place. A layout of Steps into the corner changes to Diamond on a place that is not
+    /// a corner. The size for other apps follows the new place (`ZoneWindowSize.usual(at:)`): the
+    /// person cannot see that value, so a moved zone must not keep one that belongs to its old
+    /// place. The same place again changes nothing.
     public mutating func setAnchor(_ anchor: ZoneAnchor, for id: Zone.ID) {
-        edit(id) { $0.anchor = anchor }
-    }
-
-    public mutating func setRoom(_ room: ZoneRoom, for id: Zone.ID) {
-        edit(id) { $0.room = room }
+        edit(id) { zone in
+            guard zone.anchor != anchor else { return }
+            zone.anchor = anchor
+            zone.otherAppsSize = .usual(at: anchor)
+        }
     }
 
     /// Sets the layout. Steps into the corner is ignored on a place that is not a corner. Main
@@ -173,10 +178,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
         }
     }
 
-    public mutating func setOtherAppsSize(_ size: ZoneWindowSize, for id: Zone.ID) {
-        edit(id) { $0.otherAppsSize = size }
-    }
-
     // MARK: Listed apps
 
     /// Lists an app in a zone, at `index` or at the end. An app is listed in one zone only, so it
@@ -219,14 +220,29 @@ public struct ZoneEditorModel: Equatable, Sendable {
         edit(id) { $0.apps = Self.moved($0.apps, from: source, to: destination) }
     }
 
-    /// The role of a listed app: nil is automatic.
+    /// The role of an app: nil is the usual one. An app that is not listed in the zone is listed
+    /// at the end first, unless the role is nil, which there is nothing to change.
     public mutating func setRole(_ role: AppRole?, for bundleIdentifier: String, in id: Zone.ID) {
+        guard listsForChange(bundleIdentifier, in: id, isUsual: role == nil) else { return }
         editApp(bundleIdentifier, in: id) { $0.role = role }
     }
 
-    /// The size of a listed app's windows: nil is automatic.
+    /// The size of an app's windows: nil is the app's usual size. An app that is not listed in the
+    /// zone is listed at the end first, unless the size is nil.
     public mutating func setShape(_ shape: AppShape?, for bundleIdentifier: String, in id: Zone.ID) {
+        guard listsForChange(bundleIdentifier, in: id, isUsual: shape == nil) else { return }
         editApp(bundleIdentifier, in: id) { $0.shape = shape }
+    }
+
+    /// Whether the app is listed in the zone now, listing it first when it is not and the change is
+    /// not a return to the usual value. False when the zone is not there, or when there is nothing
+    /// to change.
+    private mutating func listsForChange(_ bundleIdentifier: String, in id: Zone.ID, isUsual: Bool) -> Bool {
+        guard let zone = setup.zone(id: id) else { return false }
+        if zone.apps.contains(where: { Self.same($0.bundleIdentifier, bundleIdentifier) }) { return true }
+        guard !isUsual else { return false }
+        addApp(bundleIdentifier, to: id)
+        return true
     }
 
     // MARK: What sorting gives
@@ -242,12 +258,44 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     /// The installed apps that this zone gets by sorting, because no list names them, by name.
-    /// A row of each shows below the listed apps, with "Automatic".
+    /// Their rows follow the listed apps in one plain list (`appIdentifiers`).
     public func automaticApps(in id: Zone.ID, installed: [InstalledApp]) -> [InstalledApp] {
         let zones = AppZones(setup: setup)
         return installed
             .filter { app in zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    // MARK: The list of apps
+
+    /// Every app of a zone, as the one list of the Zones window shows them: the listed apps in
+    /// their order, then the apps that go there by themselves, by name.
+    public func appIdentifiers(in id: Zone.ID, installed: [InstalledApp]) -> [String] {
+        (setup.zone(id: id)?.apps.map(\.bundleIdentifier) ?? []) + automaticApps(in: id, installed: installed).map(\.id)
+    }
+
+    /// A drag in that list: the row at `source` goes before the row at `destination` (a row
+    /// number in the list as it is before the move, as `moveZones` has it). The app is listed in
+    /// this zone, at the place that counts only the listed apps above the drop point. A drop that
+    /// leaves the row where it is changes nothing, so a plain click and drag never lists an app.
+    public mutating func moveAppRow(from source: Int, to destination: Int, in id: Zone.ID, installed: [InstalledApp]) {
+        let rows = appIdentifiers(in: id, installed: installed)
+        guard let zone = setup.zone(id: id), rows.indices.contains(source),
+              destination != source, destination != source + 1 else { return }
+        let listed = zone.apps.count
+        let above = (0..<min(max(destination, 0), rows.count)).filter { $0 != source && $0 < listed }.count
+        addApp(rows[source], to: id, at: above)
+    }
+
+    /// The role that an app has in a zone now, listed or not: the listed role, else main for an
+    /// app of the large kind (the document shape, listed or its own) and around for the rest.
+    /// `info` is the installed app, when there is one.
+    public func role(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> AppRole {
+        let listed = setup.zone(id: id)?.apps.first { Self.same($0.bundleIdentifier, bundleIdentifier) }
+        if let role = listed?.role { return role }
+        guard let info else { return .around }
+        let shape = listed?.shape ?? AppProfiles.shape(for: info)
+        return shape == .document && !AppProfiles.isNeverHull(info) ? .main : .around
     }
 
     // MARK: Helpers

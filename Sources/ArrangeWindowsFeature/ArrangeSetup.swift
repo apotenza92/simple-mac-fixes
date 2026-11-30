@@ -128,6 +128,22 @@ public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
     }
 }
 
+extension ZoneWindowSize {
+    /// The size for other apps that a place gives: the standard zones' own for the four corners
+    /// and the middle, medium for the edges. The Zones window does not show this value, so it
+    /// follows the place of a new zone and of a zone that moves.
+    public static func usual(at anchor: ZoneAnchor) -> ZoneWindowSize {
+        switch anchor {
+        case .topLeft: .large
+        case .topRight: .small
+        case .bottomLeft: .medium
+        case .bottomRight: .extraSmall
+        case .middle: .extraLarge
+        case .top, .bottom, .left, .right: .medium
+        }
+    }
+}
+
 /// Whether an app's windows are main windows or go round them (Main and around only).
 public enum AppRole: String, Codable, Sendable {
     case main, around

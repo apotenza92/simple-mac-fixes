@@ -203,14 +203,75 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.name.count, ZoneEditorModel.longestName)
     }
 
-    // MARK: Place, room, layout and values
+    /// The window shows neither Room nor Size for other apps. A new zone has the whole screen,
+    /// and the size for other apps that its place gives: the standard zones' own for the corners
+    /// and the middle, medium for the edges.
+    func testANewZoneGetsItsSizeForOtherAppsFromItsPlace() {
+        XCTAssertEqual(ZoneWindowSize.usual(at: .topLeft), .large)
+        XCTAssertEqual(ZoneWindowSize.usual(at: .topRight), .small)
+        XCTAssertEqual(ZoneWindowSize.usual(at: .bottomLeft), .medium)
+        XCTAssertEqual(ZoneWindowSize.usual(at: .bottomRight), .extraSmall)
+        XCTAssertEqual(ZoneWindowSize.usual(at: .middle), .extraLarge)
+        for edge in [ZoneAnchor.top, .bottom, .left, .right] {
+            XCTAssertEqual(ZoneWindowSize.usual(at: edge), .medium, "\(edge)")
+        }
+        // The standard zones hold exactly these values, so the rule and the defaults agree.
+        for zone in ArrangeSetup.standard.zones {
+            XCTAssertEqual(zone.otherAppsSize, .usual(at: zone.anchor), zone.id)
+        }
+        // New zones take the places in order: free corners, edges, then the middle.
+        var model = ZoneEditorModel(setup: ArrangeSetup(zones: [ArrangeSetup.standard.zones.last!]))
+        for _ in 0..<5 {
+            let id = model.addZone()
+            let zone = model.setup.zone(id: id)
+            XCTAssertEqual(zone?.otherAppsSize, .usual(at: zone!.anchor), "\(zone!.anchor)")
+            XCTAssertEqual(zone?.room, .wholeScreen)
+        }
+        assertValid(model)
+    }
 
-    func testSetPlaceAndRoom() {
+    func testChangingAZonesPlaceChangesItsSizeForOtherAppsAndNothingElseOfTheRoom() {
+        var model = model()
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .large)
+        model.setAnchor(.bottomRight, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.anchor, .bottomRight)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .extraSmall)
+        model.setAnchor(.left, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .medium)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.room, .wholeScreen)
+        // The same place again keeps what the zone has.
+        var kept = model
+        kept.setAnchor(.left, for: "topLeft")
+        XCTAssertEqual(kept, model)
+        // And a setup that was saved with another size keeps it until the place changes.
+        var saved = ArrangeSetup.standard
+        saved.zones[0].otherAppsSize = .extraSmall
+        var other = ZoneEditorModel(setup: saved)
+        other.setAnchor(.topLeft, for: "topLeft")
+        XCTAssertEqual(other.setup.zone(id: "topLeft")?.otherAppsSize, .extraSmall)
+        other.setAnchor(.top, for: "topLeft")
+        XCTAssertEqual(other.setup.zone(id: "topLeft")?.otherAppsSize, .medium)
+    }
+
+    func testRoomAndSizeForOtherAppsStayInTheDataAndInTheGoldenPlans() {
+        // The data model keeps both, so saved zones decode and plan as they did.
+        let zone = ArrangeSetup.standard.zones[0]
+        let decoded = try? JSONDecoder().decode(Zone.self, from: JSONEncoder().encode(zone))
+        XCTAssertEqual(decoded, zone)
+        XCTAssertEqual(decoded?.room, .wholeScreen)
+        XCTAssertEqual(decoded?.otherAppsSize, .large)
+        // An edit that is not about the place leaves them as they are.
+        var model = ZoneEditorModel(setup: .standard)
+        model.setSpacing(.wide, for: "topLeft")
+        model.setLayout(.diagonal, for: "topLeft")
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .large)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.room, .wholeScreen)
+    }
+
+    func testSetPlace() {
         var model = model()
         model.setAnchor(.bottom, for: "topLeft")
-        model.setRoom(.leftHalf, for: "topLeft")
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.anchor, .bottom)
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.room, .leftHalf)
     }
 
     func testStepsIntoTheCornerBecomesDiamondOnAPlaceThatIsNotACorner() {
@@ -259,15 +320,13 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup, before, "a corner zone has no Cover or Size")
     }
 
-    func testSpacingKeepInReachAndSizeForOtherApps() {
+    func testSpacingAndKeepInReach() {
         var model = model()
         model.setSpacing(.wide, for: "topLeft")
         model.setKeepsInReach(true, for: "topLeft")
-        model.setOtherAppsSize(.extraSmall, for: "topLeft")
         let zone = model.setup.zone(id: "topLeft")
         XCTAssertEqual(zone?.spacing, .wide)
         XCTAssertEqual(zone?.keepsInReach, true)
-        XCTAssertEqual(zone?.otherAppsSize, .extraSmall)
         model.setKeepsInReach(false, for: "bottomRight")
         XCTAssertEqual(model.setup.zone(id: "bottomRight")?.keepsInReach, false)
     }
@@ -400,7 +459,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "bottomRight")?.apps.map(\.bundleIdentifier).first, "com.apple.MobileSMS")
     }
 
-    func testRoleAndShapeCanBeSetAndClearedAndOnlyForListedApps() {
+    func testRoleAndShapeCanBeSetAndCleared() {
         var model = model()
         model.setRole(.around, for: "com.t3tools.t3code", in: "middle")
         model.setShape(.tallList, for: "com.t3tools.t3code", in: "middle")
@@ -408,9 +467,138 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setRole(nil, for: "com.t3tools.t3code", in: "middle")
         model.setShape(nil, for: "com.t3tools.t3code", in: "middle")
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps.first, ZoneApp(bundleIdentifier: "com.t3tools.t3code"))
+        // A zone that is not there changes nothing.
         let before = model.setup
-        model.setRole(.main, for: "com.example.not.listed", in: "middle")
+        model.setRole(.main, for: "com.example.app", in: "nowhere")
+        model.setShape(.chat, for: "com.example.app", in: "nowhere")
         XCTAssertEqual(model.setup, before)
+    }
+
+    /// A role or a size on an app that is not listed yet lists it, at the end of the zone's list,
+    /// with that value. Going back to the usual value on such an app lists nothing.
+    func testARoleOrASizeListsAnAppThatIsNotListedYet() {
+        var model = model()
+        let outlook = installed("com.microsoft.Outlook")
+        XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft", "sorted there by its kind")
+        model.setShape(.chat, for: "com.microsoft.Outlook", in: "bottomLeft")
+        XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.last,
+                       ZoneApp(bundleIdentifier: "com.microsoft.Outlook", shape: .chat))
+        XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]), [], "now listed")
+
+        model.setRole(.main, for: "com.example.thing", in: "middle")
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.last,
+                       ZoneApp(bundleIdentifier: "com.example.thing", role: .main))
+        // The list was only added to: the other apps and the other zones are as they were.
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.map(\.bundleIdentifier), ["com.t3tools.t3code", "com.example.thing"])
+        assertValid(model)
+
+        // The usual size or role of an app that is not listed lists nothing.
+        let before = model.setup
+        model.setShape(nil, for: "com.example.unlisted", in: "middle")
+        model.setRole(nil, for: "com.example.unlisted", in: "middle")
+        XCTAssertEqual(model.setup, before)
+    }
+
+    func testARoleOnAnAppListedInAnotherZoneListsItHereOnly() {
+        var model = model()
+        model.setShape(.threePanes, for: "com.apple.Notes", in: "bottomLeft")
+        model.setRole(.around, for: "com.apple.Notes", in: "middle")
+        XCTAssertFalse(model.setup.zone(id: "bottomLeft")!.apps.contains { $0.bundleIdentifier == "com.apple.Notes" })
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.last,
+                       ZoneApp(bundleIdentifier: "com.apple.Notes", role: .around, shape: .threePanes),
+                       "it keeps the size it had")
+    }
+
+    // MARK: The one list of apps
+
+    func testTheListHasTheListedAppsInTheirOrderThenTheOthersByName() {
+        var model = model(selected: "bottomLeft")
+        let apps = [installed("com.microsoft.Outlook", name: "Outlook"), installed("com.apple.Notes", name: "Notes"),
+                    installed("com.apple.news", name: "Aardvark", category: "public.app-category.productivity")]
+        let sorted = model.automaticApps(in: "bottomLeft", installed: apps).map(\.id)
+        XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: apps),
+                       ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"] + sorted)
+        XCTAssertTrue(sorted.contains("com.microsoft.Outlook"))
+        // A listed app that is not installed still has its row.
+        XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: []).count, 4)
+        model.addApp("com.microsoft.Outlook", to: "bottomLeft", at: 0)
+        XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: apps).first, "com.microsoft.Outlook")
+        XCTAssertEqual(model.appIdentifiers(in: "nowhere", installed: apps), [])
+    }
+
+    /// Row numbers in the list are the listed apps, then the apps that go there by themselves.
+    /// A drop counts only the listed apps above it.
+    func testADragListsTheAppAtThePlaceAmongTheListedAppsAbove() {
+        let apps = [installed("com.example.alpha", name: "Alpha", category: "public.app-category.productivity"),
+                    installed("com.microsoft.Outlook", name: "Outlook")]
+        // Bottom left lists Mail, Calendar, Notes, Reminders (rows 0 to 3). Outlook is row 4.
+        func model() -> ZoneEditorModel {
+            let model = ZoneEditorModel(setup: .standard, selectedID: "bottomLeft")
+            XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: apps).last, "com.microsoft.Outlook")
+            return model
+        }
+        func listed(_ model: ZoneEditorModel) -> [String] { model.setup.zone(id: "bottomLeft")!.apps.map(\.bundleIdentifier) }
+
+        var up = model()
+        up.moveAppRow(from: 4, to: 1, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(listed(up), ["com.apple.mail", "com.microsoft.Outlook", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"])
+
+        var top = model()
+        top.moveAppRow(from: 4, to: 0, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(listed(top).first, "com.microsoft.Outlook")
+
+        // Dropped on the first row of the others, it is the next listed app after the last.
+        var below = model()
+        below.moveAppRow(from: 4, to: 5, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(listed(below).count, 4, "the row stays where it is: nothing is listed")
+
+        // A listed app dragged down past the others: it keeps its place after the listed apps.
+        var down = model()
+        down.moveAppRow(from: 0, to: 5, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(listed(down), ["com.apple.iCal", "com.apple.Notes", "com.apple.reminders", "com.apple.mail"])
+
+        // A listed app dragged down inside the list counts only the listed apps above the drop.
+        var middle = model()
+        middle.moveAppRow(from: 0, to: 3, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(listed(middle), ["com.apple.iCal", "com.apple.Notes", "com.apple.mail", "com.apple.reminders"])
+
+        // A drop that leaves a listed row where it is changes nothing.
+        var same = model()
+        same.moveAppRow(from: 2, to: 2, in: "bottomLeft", installed: apps)
+        same.moveAppRow(from: 2, to: 3, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(same.setup, model().setup)
+
+        // Rows out of range change nothing.
+        var range = model()
+        range.moveAppRow(from: 9, to: 0, in: "bottomLeft", installed: apps)
+        XCTAssertEqual(range.setup, model().setup)
+        assertValid(up)
+    }
+
+    func testADragOfAnAppFromAnotherZoneWorksThroughItsRowOnlyInItsOwnZone() {
+        // An app in the list of this zone only: the rows are this zone's.
+        let apps = [installed("com.example.alpha", name: "Alpha"), installed("com.example.beta", name: "Beta")]
+        var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
+        XCTAssertEqual(model.appIdentifiers(in: "middle", installed: apps), ["com.t3tools.t3code", "com.example.alpha", "com.example.beta"])
+        // The second row of the others goes above T3 Code: it is first in the list.
+        model.moveAppRow(from: 2, to: 0, in: "middle", installed: apps)
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.map(\.bundleIdentifier), ["com.example.beta", "com.t3tools.t3code"])
+        XCTAssertEqual(model.appIdentifiers(in: "middle", installed: apps), ["com.example.beta", "com.t3tools.t3code", "com.example.alpha"])
+        assertValid(model)
+    }
+
+    func testTheRoleShownIsTheOneTheAppHasNow() {
+        var model = model(selected: "middle")
+        let word = installed("com.microsoft.Word", name: "Word").info
+        let notes = installed("com.apple.Notes", name: "Notes").info
+        // T3 Code is listed as main; others come from their usual shape.
+        XCTAssertEqual(model.role(of: "com.t3tools.t3code", in: "middle", info: nil), .main)
+        XCTAssertEqual(model.role(of: "com.microsoft.Word", in: "middle", info: word), AppProfiles.shape(for: word) == .document ? .main : .around)
+        XCTAssertEqual(model.role(of: "com.example.unknown", in: "middle", info: nil), .around)
+        model.setRole(.main, for: "com.apple.Notes", in: "middle")
+        XCTAssertEqual(model.role(of: "com.apple.Notes", in: "middle", info: notes), .main)
+        model.setRole(.around, for: "com.t3tools.t3code", in: "middle")
+        XCTAssertEqual(model.role(of: "com.t3tools.t3code", in: "middle", info: nil), .around)
     }
 
     func testMovingListedAppsWithAnImpossibleOffsetChangesNothing() {

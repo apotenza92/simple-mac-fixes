@@ -134,13 +134,6 @@ struct ZoneEditorView: View {
             FormRow("Place", alignment: .top) {
                 PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
             }
-            FormRow("Room") {
-                Picker("Room", selection: Binding(get: { zone.room },
-                                                  set: { room in edit { $0.setRoom(room, for: zone.id) } })) {
-                    ForEach(ZoneRoom.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden()
-            }
             Divider().padding(.vertical, 2)
             FormRow("Layout", note: zone.layout.kind.detail) {
                 Picker("Layout", selection: Binding(get: { zone.layout.kind },
@@ -178,14 +171,6 @@ struct ZoneEditorView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            FormRow("Size for other apps") {
-                Picker("Size for other apps", selection: Binding(get: { zone.otherAppsSize },
-                                                                 set: { size in edit { $0.setOtherAppsSize(size, for: zone.id) } })) {
-                    ForEach(ZoneWindowSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden()
-                .help("The size of a window from an app that has no size of its own")
             }
         }
         .padding(16)
@@ -232,52 +217,34 @@ struct ZoneEditorView: View {
     private var appsTable: some View {
         let zone = zone
         let names = appNames
-        let automatic = model.automaticApps(in: zone.id, installed: features.installedApps)
+        let rows = model.appIdentifiers(in: zone.id, installed: features.installedApps)
         let others = model.setup.zones.filter { $0.id != zone.id }
         return VStack(spacing: 0) {
             List(selection: $selectedApp) {
-            ForEach(zone.apps, id: \.bundleIdentifier) { app in
-                    let display = AppDisplay.name(for: app.bundleIdentifier, installed: names)
-                    ZoneAppRow(identifier: app.bundleIdentifier, name: display.name,
-                               isInstalled: display.isInstalled, isListed: true,
-                               role: app.role, shape: app.shape,
+                ForEach(rows, id: \.self) { identifier in
+                    let listed = zone.apps.first { $0.bundleIdentifier == identifier }
+                    let display = AppDisplay.name(for: identifier, installed: names)
+                    ZoneAppRow(identifier: identifier, name: display.name, isInstalled: display.isInstalled,
+                               isListed: listed != nil,
+                               role: model.role(of: identifier, in: zone.id, info: names[identifier.lowercased()]?.info),
+                               shape: listed?.shape,
                                showsRole: zone.layout.kind == .mainAndAround, otherZones: others,
-                               setRole: { role in edit { $0.setRole(role, for: app.bundleIdentifier, in: zone.id) } },
-                               setShape: { shape in edit { $0.setShape(shape, for: app.bundleIdentifier, in: zone.id) } },
-                               moveTo: { target in edit { $0.moveApp(app.bundleIdentifier, to: target) } },
-                               sortAutomatically: { edit { $0.sortAutomatically(app.bundleIdentifier) } })
-                        .tag(app.bundleIdentifier)
+                               // A role or a size lists an app that is not listed yet (the model does).
+                               setRole: { role in edit { $0.setRole(role, for: identifier, in: zone.id) } },
+                               setShape: { shape in edit { $0.setShape(shape, for: identifier, in: zone.id) } },
+                               moveTo: { target in edit { $0.moveApp(identifier, to: target) } },
+                               letItSortItself: listed == nil ? nil : { edit { $0.sortAutomatically(identifier) } })
+                        .tag(identifier)
                 }
-                .onMove { source, destination in edit { $0.moveApps(in: zone.id, from: source, to: destination) } }
-                // An automatic app dragged in between the listed apps is listed there.
-                .onInsert(of: [.plainText]) { offset, providers in
-                    guard let provider = providers.first else { return }
-                    _ = provider.loadObject(ofClass: NSString.self) { item, _ in
-                        guard let identifier = item as? String else { return }
-                        DispatchQueue.main.async { edit { $0.addApp(identifier, to: zone.id, at: offset) } }
-                    }
+                // A drag lists the app in this zone, at the place among the listed apps above.
+                .onMove { source, destination in
+                    guard let row = source.first else { return }
+                    edit { $0.moveAppRow(from: row, to: destination, in: zone.id, installed: features.installedApps) }
                 }
-                if zone.apps.isEmpty {
-                    Text("No app is listed here. Drag one in from below, or use +.")
+                if rows.isEmpty {
+                    Text("No app goes here yet. Use + to add one.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                }
-                if !automatic.isEmpty {
-                    Text("Sorted here by themselves")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .selectionDisabled()
-                    ForEach(automatic) { app in
-                        ZoneAppRow(identifier: app.id, name: app.name, isInstalled: true, isListed: false,
-                                   role: nil, shape: nil,
-                                   showsRole: zone.layout.kind == .mainAndAround, otherZones: others,
-                                   // A role or a size lists the app in this zone.
-                                   setRole: { role in edit { $0.addApp(app.id, to: zone.id); $0.setRole(role, for: app.id, in: zone.id) } },
-                                   setShape: { shape in edit { $0.addApp(app.id, to: zone.id); $0.setShape(shape, for: app.id, in: zone.id) } },
-                                   moveTo: { target in edit { $0.moveApp(app.id, to: target) } },
-                                   sortAutomatically: nil)
-                            .onDrag { NSItemProvider(object: app.id as NSString) }
-                    }
                 }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
@@ -285,7 +252,7 @@ struct ZoneEditorView: View {
             .onDeleteCommand(perform: sortSelectedApp)
             HStack(spacing: 2) {
                 Button { showsAddApp = true } label: { Image(systemName: "plus") }
-                    .help("List an app in this zone")
+                    .help("Add an app to this zone")
                     .accessibilityLabel("Add app")
                     .popover(isPresented: $showsAddApp, arrowEdge: .bottom) {
                         AddAppPopover(model: model, installed: features.installedApps) { id in
@@ -297,10 +264,10 @@ struct ZoneEditorView: View {
                     }
                 Button(action: sortSelectedApp) { Image(systemName: "minus") }
                     .help("Let the chosen app sort itself")
-                    .accessibilityLabel("Sort app automatically")
+                    .accessibilityLabel("Let app sort itself")
                     .disabled(selectedApp == nil || !zone.apps.contains { $0.bundleIdentifier == selectedApp })
                 Spacer()
-                Text("Drag a listed app to change the order.")
+                Text("Drag an app to change the order.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -496,73 +463,48 @@ private struct ShareSlider: View {
     }
 }
 
-/// One app of the zone: its icon and name, its role (Main and around only), its size and a menu.
-/// A listed app has Sort Automatically. An app that sorts here by itself shows in secondary
-/// text with "Automatic": a role or a size lists it here. Every row has Move to.
+/// One app of the zone, in the one plain list: its icon and name, its role (Main and around
+/// only) and a menu. The menu has Move to, Size and, for a listed app, Let It Sort Itself. A role
+/// or a size lists an app that is not listed yet.
 private struct ZoneAppRow: View {
     let identifier: String
     let name: String
     let isInstalled: Bool
     let isListed: Bool
-    let role: AppRole?
+    let role: AppRole
     let shape: AppShape?
     let showsRole: Bool
     let otherZones: [Zone]
     let setRole: (AppRole?) -> Void
     let setShape: (AppShape?) -> Void
     let moveTo: (Zone.ID) -> Void
-    let sortAutomatically: (() -> Void)?
+    let letItSortItself: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 8) {
             Image(nsImage: AppDisplay.icon(for: identifier)).resizable().frame(width: 20, height: 20)
-                .opacity(isListed ? 1 : 0.75)
             Text(name)
                 .lineLimit(1).truncationMode(.tail)
-                .foregroundStyle(isListed ? .primary : .secondary)
             if !isInstalled {
                 Text("Not installed").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if isListed {
-                if showsRole {
-                    Picker("Role", selection: Binding(get: { role }, set: setRole)) {
-                        Text("Main").tag(AppRole?.some(.main))
-                        Text("Around").tag(AppRole?.some(.around))
-                        Divider()
-                        Text("Automatic").tag(AppRole?.none)
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("Main apps stack in the centre. Around apps sit on its corners and sides.")
-                }
-                Picker("Size", selection: Binding(get: { shape }, set: setShape)) {
-                    Text("Automatic size").tag(AppShape?.none)
-                    Divider()
-                    ForEach(AppShape.allCases, id: \.self) { Text($0.title).tag(AppShape?.some($0)) }
+            if showsRole {
+                Picker("Role", selection: Binding(get: { role }, set: { setRole($0) })) {
+                    Text("Main").tag(AppRole.main)
+                    Text("Around").tag(AppRole.around)
                 }
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
-                .help("The size and shape of this app's windows")
-            } else {
-                Text("Automatic")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .help("This app comes here by itself. Choose a role or a size from the menu to list it.")
+                .help("Main apps stack in the centre. Around apps sit on its corners and sides.")
             }
             Menu { actions } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Move this app to another zone")
-                .accessibilityLabel("Actions for \(name)")
+                .help("Move this app, or choose the size of its windows")
+                .accessibilityLabel("Choices for \(name)")
         }
         .contextMenu { actions }
     }
@@ -574,23 +516,18 @@ private struct ZoneAppRow: View {
                 Button(zone.name) { moveTo(zone.id) }
             }
         }
-        if let sortAutomatically {
-            Divider()
-            Button("Sort Automatically", action: sortAutomatically)
-        } else {
-            // An app that sorts here by itself: a role or a size lists it in this zone.
-            Divider()
-            if showsRole {
-                Menu("Role") {
-                    Button("Main") { setRole(.main) }
-                    Button("Around") { setRole(.around) }
-                }
+        Menu("Size") {
+            Picker("Size", selection: Binding(get: { shape }, set: setShape)) {
+                Text("Usual Size").tag(AppShape?.none)
+                Divider()
+                ForEach(AppShape.allCases, id: \.self) { Text($0.title).tag(AppShape?.some($0)) }
             }
-            Menu("Size") {
-                ForEach(AppShape.allCases, id: \.self) { shape in
-                    Button(shape.title) { setShape(shape) }
-                }
-            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        if let letItSortItself {
+            Divider()
+            Button("Let It Sort Itself", action: letItSortItself)
         }
     }
 }
