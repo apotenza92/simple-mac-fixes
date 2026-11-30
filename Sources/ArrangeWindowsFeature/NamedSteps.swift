@@ -1,7 +1,7 @@
 import Foundation
 
-/// A value that the Zones window sets with a slider that snaps to named steps, in place of a
-/// percentage (the owner's request: one kind of control, no %). The stored value stays a `Double`,
+/// A value that the Zones window sets with a slider that snaps to steps, each with a name that
+/// shows beside the slider (a percentage). The stored value stays a `Double`,
 /// so saved setups and the golden plans do not change. A saved value between two steps shows as
 /// the nearest step. A move of the slider stores the value of a step.
 public struct NamedSteps: Equatable, Sendable {
@@ -41,24 +41,20 @@ public struct NamedSteps: Equatable, Sendable {
         steps[nearestIndex(to: value)].name
     }
 
-    /// Cover (`MainAndAround.overlap`): how much of each around window lies over the main windows.
-    /// The value is the share of the around window that lies over the main window, so each name
-    /// says the true share: Half is 0.5, and Most is the default, 0.7.
-    public static let cover = NamedSteps([
-        Step("Little", 0.4),
-        Step("Some", 0.45),
-        Step("Half", 0.5),
-        Step("Most", 0.7),
-        Step("Nearly all", 0.9),
-    ], fallback: 3)
+    /// Steps every 5% from `low` to `high`, each named by its percentage ("70%"). The values are
+    /// rounded to two places, so the defaults 0.7 and 0.65 are exact steps.
+    static func percentages(from low: Int, to high: Int, fallback value: Int) -> NamedSteps {
+        let percents = Array(stride(from: low, through: high, by: 5))
+        return NamedSteps(percents.map { Step("\($0)%", Double($0) / 100) },
+                          fallback: percents.firstIndex(of: value) ?? 0)
+    }
+
+    /// Overlap (`MainAndAround.overlap`, stored as Cover): the share of each around window that
+    /// lies over the main window, 40% to 90%. The default is 70%. The owner found named steps
+    /// ("Most") not clear and asked for numbers.
+    public static let cover = percentages(from: 40, to: 90, fallback: 70)
 
     /// Size (`MainAndAround.aroundShare`): the largest an around window can be, as a share of the
-    /// main window. The names are the names of the app sizes. Medium is the default, 0.65.
-    public static let aroundSize = NamedSteps([
-        Step(ZoneWindowSize.extraSmall.title, 0.4),
-        Step(ZoneWindowSize.small.title, 0.5),
-        Step(ZoneWindowSize.medium.title, 0.65),
-        Step(ZoneWindowSize.large.title, 0.72),
-        Step(ZoneWindowSize.extraLarge.title, 0.8),
-    ], fallback: 2)
+    /// main window, 40% to 80%. The default is 65%.
+    public static let aroundSize = percentages(from: 40, to: 80, fallback: 65)
 }

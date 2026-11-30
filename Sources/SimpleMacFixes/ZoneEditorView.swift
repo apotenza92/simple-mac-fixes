@@ -240,8 +240,8 @@ struct ZoneEditorView: View {
 
     /// The settings in groups with headings, so it is clear what applies to what. Left: Zone (Name,
     /// Place, Layout, Keep in reach). Right, for Main and around only: Main windows (Main slots)
-    /// above Around windows (Start at, Direction, Cover, Size). Cover and Size are sliders that
-    /// snap to named steps, so no setting shows a percentage. Spacing is internal (see AGENTS.md).
+    /// above Around windows (Start at, Direction, Overlap, Size). Overlap and Size are menus of
+    /// percentages in steps of 5%. Spacing is internal (see AGENTS.md).
     private var zoneForm: some View {
         let zone = zone
         return HStack(alignment: .top, spacing: 16) {
@@ -295,13 +295,13 @@ struct ZoneEditorView: View {
                             }
                             .labelsHidden()
                         }
-                        FormRow("Cover", note: "How much of each lies over the main windows.") {
-                            NamedStepSlider(label: "Cover", steps: .cover, value: values.overlap) { value in
+                        FormRow("Overlap", note: "How much of each around window lies over the main window.") {
+                            StepMenu(label: "Overlap", steps: .cover, value: values.overlap) { value in
                                 edit { $0.setCover(value, for: zone.id) }
                             }
                         }
-                        FormRow("Size", note: "How large each can be, next to the main windows.") {
-                            NamedStepSlider(label: "Size", steps: .aroundSize, value: values.aroundShare) { value in
+                        FormRow("Size", note: "The largest each around window can be, as a share of the main window.") {
+                            StepMenu(label: "Size", steps: .aroundSize, value: values.aroundShare) { value in
                                 edit { $0.setSize(value, for: zone.id) }
                             }
                         }
@@ -757,46 +757,22 @@ private struct FormGroup<Content: View>: View {
     }
 }
 
-/// A slider that snaps to named steps, with the name of the current step beside it in place of a
-/// number. It works on the number of the step: the caller turns that into the stored value.
-private struct StepSlider: View {
-    static var nameWidth: CGFloat { 72 }
-    let label: String
-    let count: Int
-    let index: Int
-    let title: (Int) -> String
-    let choose: (Int) -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Slider(value: Binding(get: { Double(index) },
-                                  set: { value in
-                                      let step = min(max(Int(value.rounded()), 0), count - 1)
-                                      if step != index { choose(step) }
-                                  }),
-                   in: 0...Double(count - 1), step: 1)
-                .labelsHidden()
-                .accessibilityLabel(label)
-                .accessibilityValue(title(index))
-            Text(title(index))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: Self.nameWidth, alignment: .leading)
-        }
-    }
-}
-
-/// A `StepSlider` for a stored `Double`: a value between two steps shows as the nearest step, and
-/// a move stores the value of the new step (`NamedSteps`).
-private struct NamedStepSlider: View {
+/// A menu of steps for a stored `Double` (the owner's request: numbers in a picker, not a
+/// slider). A value between two steps shows as the nearest step, and a choice stores the value of
+/// that step (`NamedSteps`).
+private struct StepMenu: View {
     let label: String
     let steps: NamedSteps
     let value: Double
     let change: (Double) -> Void
 
     var body: some View {
-        StepSlider(label: label, count: steps.steps.count, index: steps.nearestIndex(to: value),
-                   title: { steps.steps[$0].name }) { change(steps.steps[$0].value) }
+        Picker(label, selection: Binding(get: { steps.nearestIndex(to: value) },
+                                         set: { change(steps.steps[$0].value) })) {
+            ForEach(steps.steps.indices, id: \.self) { Text(steps.steps[$0].name).tag($0) }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 }
 

@@ -1,14 +1,14 @@
 import XCTest
 @testable import ArrangeWindowsFeature
 
-/// The named steps of the sliders for Cover and Size in the Zones window.
+/// The steps of the sliders for Overlap (Cover) and Size in the Zones window.
 final class NamedStepsTests: XCTestCase {
     func testTheDefaultsAreSteps() {
         let defaults = MainAndAround()
         XCTAssertTrue(NamedSteps.cover.steps.contains { $0.value == defaults.overlap })
         XCTAssertTrue(NamedSteps.aroundSize.steps.contains { $0.value == defaults.aroundShare })
-        XCTAssertEqual(NamedSteps.cover.name(for: defaults.overlap), "Most")
-        XCTAssertEqual(NamedSteps.aroundSize.name(for: defaults.aroundShare), "Medium")
+        XCTAssertEqual(NamedSteps.cover.name(for: defaults.overlap), "70%")
+        XCTAssertEqual(NamedSteps.aroundSize.name(for: defaults.aroundShare), "65%")
     }
 
     func testTheFallbackIsTheDefault() {
@@ -29,7 +29,6 @@ final class NamedStepsTests: XCTestCase {
     func testTheStepsGoUpAndTheEndsAreTheEndsOfTheRange() {
         for (steps, range) in [(NamedSteps.cover, MainAndAround.overlapRange),
                                (NamedSteps.aroundSize, MainAndAround.aroundShareRange)] {
-            XCTAssertEqual(steps.steps.count, 5)
             let values = steps.steps.map(\.value)
             XCTAssertEqual(values, values.sorted())
             XCTAssertEqual(Set(values).count, values.count)
@@ -38,29 +37,27 @@ final class NamedStepsTests: XCTestCase {
         }
     }
 
-    func testTheSizeStepsHaveTheNamesOfTheAppSizes() {
+    func testTheStepsAreEvery5PercentAndNamedByTheirPercentage() {
         XCTAssertEqual(NamedSteps.aroundSize.steps.map(\.name),
-                       ["Extra small", "Small", "Medium", "Large", "Extra large"])
-        XCTAssertEqual(NamedSteps.cover.steps.map(\.name), ["Little", "Some", "Half", "Most", "Nearly all"])
+                       ["40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%"])
+        XCTAssertEqual(NamedSteps.cover.steps.count, 11)
+        XCTAssertEqual(NamedSteps.cover.steps.map(\.value).last, 0.9)
     }
 
     func testAValueBetweenStepsShowsTheNearestStep() {
         let cover = NamedSteps.cover
-        XCTAssertEqual(cover.nearestIndex(to: 0.4), 0)
-        XCTAssertEqual(cover.nearestIndex(to: 0.62), 3)
-        XCTAssertEqual(cover.nearestIndex(to: 0.58), 2)
-        XCTAssertEqual(cover.nearestIndex(to: 0.85), 4)
-        XCTAssertEqual(cover.nearestIndex(to: 0.78), 3)
+        XCTAssertEqual(cover.name(for: 0.4), "40%")
+        XCTAssertEqual(cover.name(for: 0.62), "60%")
+        XCTAssertEqual(cover.name(for: 0.68), "70%")
+        XCTAssertEqual(cover.name(for: 0.88), "90%")
         let size = NamedSteps.aroundSize
-        XCTAssertEqual(size.nearestIndex(to: 0.66), 2)
-        XCTAssertEqual(size.nearestIndex(to: 0.7), 3)
-        XCTAssertEqual(size.nearestIndex(to: 0.44), 0)
-        XCTAssertEqual(size.name(for: 0.79), "Extra large")
+        XCTAssertEqual(size.name(for: 0.66), "65%")
+        XCTAssertEqual(size.name(for: 0.79), "80%")
     }
 
     func testAValueOutsideTheRangeShowsTheEndStep() {
         XCTAssertEqual(NamedSteps.cover.nearestIndex(to: 0), 0)
-        XCTAssertEqual(NamedSteps.cover.nearestIndex(to: 5), 4)
+        XCTAssertEqual(NamedSteps.cover.nearestIndex(to: 5), NamedSteps.cover.steps.count - 1)
     }
 
     func testAValueThatIsNotANumberShowsTheDefault() {

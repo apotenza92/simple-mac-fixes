@@ -13,11 +13,6 @@ enum AppIdentity {
         Bundle.main.bundleIdentifier == developmentBundleIdentifier
     }
 
-    /// Opening this arranges the windows. The dev build has a link of its own.
-    static var arrangeWindowsLink: String {
-        (isDevelopmentBuild ? "simplemacfixes-dev" : "simplemacfixes") + "://arrange-windows"
-    }
-
     /// The app icon's switch, reduced to an outline track and a solid knob.
     /// macOS supplies template tinting.
     static let menuImage = makeMenuImage(pointSize: 18)

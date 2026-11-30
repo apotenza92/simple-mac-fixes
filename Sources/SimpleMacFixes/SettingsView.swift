@@ -191,15 +191,10 @@ struct SettingsView: View {
     @ViewBuilder
     private var arrangeWindows: some View {
         Section {
-            ZonePreview(setup: features.arrangeSetup)
             HStack {
-                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
-                Spacer()
-                Button("Copy Link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(AppIdentity.arrangeWindowsLink, forType: .string)
-                }
                 Button("Edit Zones…") { features.openZoneEditor() }
+                Spacer()
+                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
             }
         } header: {
             heading("Arrange windows",
