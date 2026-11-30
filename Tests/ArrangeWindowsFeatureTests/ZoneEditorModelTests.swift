@@ -139,39 +139,22 @@ final class ZoneEditorModelTests: XCTestCase {
 
     // MARK: The delete question (design 4.3)
 
-    func testDeleteQuestionNamesTheAppsAndTheKindsAndWhereTheyGo() {
+    func testDeleteQuestionSaysTheAppsSortByThemselvesAndNamesNoKinds() {
         var setup = ArrangeSetup.standard
-        // Three listed apps in Top right, as in the design's example.
         setup.zones[1].apps = ["com.example.a", "com.example.b", "com.example.c"].map { ZoneApp(bundleIdentifier: $0) }
-        let note = ZoneEditorModel(setup: setup).deletionNote(for: "topRight")
+        let model = ZoneEditorModel(setup: setup)
+        let note = model.deletionNote(for: "topRight")
         XCTAssertEqual(note?.title, "Delete Top right?")
-        XCTAssertEqual(note?.message,
-                       "Its 3 apps go back to sorting by themselves. Reading, music and video apps go to Middle.")
-    }
-
-    func testDeleteQuestionForOneAppAndSeveralKinds() {
-        var setup = ArrangeSetup.standard
-        setup.zones[0].apps = [ZoneApp(bundleIdentifier: "com.example.a")]
-        setup.zones[0].takes = [.browsers, .chat]
-        setup.zones[3].takes = []
-        let note = ZoneEditorModel(setup: setup).deletionNote(for: "topLeft")
-        XCTAssertEqual(note?.message,
-                       "Its app goes back to sorting by itself. Web browsers and Chat and calls apps go to Middle.")
-    }
-
-    func testDeleteQuestionWithNothingListedSaysSo() {
-        var setup = ArrangeSetup.standard
-        setup.zones[0].takes = []
-        XCTAssertEqual(ZoneEditorModel(setup: setup).deletionNote(for: "topLeft")?.message,
-                       "Nothing else changes.")
-    }
-
-    func testDeleteQuestionForTheCatchAllNamesTheNewHome() {
-        var setup = ArrangeSetup.standard
-        setup.zones[4].apps = []
-        let note = ZoneEditorModel(setup: setup).deletionNote(for: "middle")
-        // No other Main and around zone: the last zone, Bottom right, takes the kinds.
-        XCTAssertEqual(note?.message, "Large work apps and All other apps go to Bottom right.")
+        XCTAssertEqual(note?.message, "Its apps will go back to sorting by themselves.")
+        // The same words for a zone with no listed apps, with one app, and for the zone that takes every other app.
+        for zone in model.setup.zones {
+            XCTAssertEqual(model.deletionNote(for: zone.id)?.message, "Its apps will go back to sorting by themselves.")
+        }
+        let words = ["kind", "browser", "chat", "reading", "work apps", "all other"]
+        for zone in model.setup.zones {
+            let text = (model.deletionNote(for: zone.id)?.message ?? "").lowercased()
+            for word in words { XCTAssertFalse(text.contains(word), "\(zone.id): \(word)") }
+        }
     }
 
     func testDeleteQuestionNeverUsesEngineWords() {
@@ -289,40 +272,6 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "bottomRight")?.keepsInReach, false)
     }
 
-    // MARK: Kinds
-
-    func testTakingAKindMovesItFromItsOtherZone() {
-        var model = model()
-        XCTAssertEqual(model.zone(taking: .reading)?.id, "topRight")
-        model.setTakes(.reading, true, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.takes, [.browsers, .reading])
-        XCTAssertEqual(model.setup.zone(id: "topRight")?.takes, [])
-        XCTAssertEqual(model.zone(taking: .reading)?.id, "topLeft")
-        assertValid(model)
-    }
-
-    func testAKindCanBeUncheckedAndThenGoesToTheCatchAll() {
-        var model = model()
-        model.setTakes(.browsers, false, for: "topLeft")
-        XCTAssertNil(model.zone(taking: .browsers))
-        let zones = AppZones(setup: model.setup)
-        XCTAssertEqual(zones.zone(for: installed("com.apple.Safari", browser: true).info), "middle")
-    }
-
-    func testEveryOtherAppCannotBeUncheckedOnlyMoved() {
-        var model = model()
-        model.setTakes(.other, false, for: "middle")
-        XCTAssertEqual(model.setup.catchAllZone?.id, "middle")
-        model.setTakes(.other, true, for: "topLeft")
-        XCTAssertEqual(model.setup.catchAllZone?.id, "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "middle")?.takes, [.work])
-        XCTAssertEqual(model.setup.zones.filter { $0.takes.contains(.other) }.count, 1)
-        // Still cannot be unchecked in its new zone.
-        model.setTakes(.other, false, for: "topLeft")
-        XCTAssertEqual(model.setup.catchAllZone?.id, "topLeft")
-        assertValid(model)
-    }
-
     // MARK: Listed apps
 
     func testAddAppListsItAtTheEndOrAtAPlace() {
@@ -368,17 +317,74 @@ final class ZoneEditorModelTests: XCTestCase {
                        ["com.apple.Notes", "com.apple.mail", "com.apple.iCal", "com.apple.reminders"])
     }
 
-    func testRemoveAppTakesItOutOfTheList() {
+    func testSortAutomaticallyTakesItOutOfTheList() {
         var model = model()
-        model.removeApp("com.apple.iCal", from: "bottomLeft")
+        model.sortAutomatically("com.apple.iCal")
         XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.map(\.bundleIdentifier),
                        ["com.apple.mail", "com.apple.Notes", "com.apple.reminders"])
-        // Removing from the wrong zone changes nothing.
+        // An app that is in no list changes nothing.
         let before = model.setup
-        model.removeApp("com.apple.mail", from: "topLeft")
+        model.sortAutomatically("com.example.nothing")
         XCTAssertEqual(model.setup, before)
         // Calendar goes where its kind goes (Mail, notes, files and plans: Bottom left).
         XCTAssertEqual(AppZones(setup: model.setup).zone(for: installed("com.apple.iCal").info), "bottomLeft")
+    }
+
+    func testSortAutomaticallySendsAnAppToItsKindsZoneEvenFromAnotherZone() {
+        var model = model()
+        let safari = installed("com.apple.Safari", browser: true)
+        model.moveApp("com.apple.Safari", to: "middle")
+        XCTAssertEqual(model.zoneID(for: safari), "middle")
+        model.sortAutomatically("com.apple.Safari")
+        XCTAssertEqual(model.zoneID(for: safari), "topLeft", "browsers go to Top left again")
+        XCTAssertFalse(model.setup.zones.contains { $0.apps.contains { $0.bundleIdentifier == "com.apple.Safari" } })
+        assertValid(model)
+    }
+
+    func testMoveAppFromAutomaticListsItAtTheEndOfTheTarget() {
+        var model = model()
+        let outlook = installed("com.microsoft.Outlook")
+        XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft", "sorted by its kind, in no list")
+        model.moveApp("com.microsoft.Outlook", to: "topRight")
+        XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last?.bundleIdentifier, "com.microsoft.Outlook")
+        XCTAssertEqual(model.zoneID(for: outlook), "topRight")
+        assertValid(model)
+    }
+
+    func testMoveAppFromAnotherZonesListRemovesItThereAndKeepsRoleAndSize() {
+        var model = model()
+        model.setRole(.around, for: "com.apple.Notes", in: "bottomLeft")
+        model.setShape(.document, for: "com.apple.Notes", in: "bottomLeft")
+        model.moveApp("com.apple.Notes", to: "middle")
+        XCTAssertFalse(model.setup.zone(id: "bottomLeft")!.apps.contains { $0.bundleIdentifier == "com.apple.Notes" })
+        let moved = model.setup.zone(id: "middle")?.apps.last
+        XCTAssertEqual(moved?.bundleIdentifier, "com.apple.Notes")
+        XCTAssertEqual(moved?.role, .around)
+        XCTAssertEqual(moved?.shape, .document)
+        assertValid(model)
+    }
+
+    func testMoveAppToItsOwnZoneChangesNothingExceptListingAnAutomaticApp() {
+        var model = model()
+        // Listed already: nothing moves, not even in the list.
+        let before = model.setup
+        model.moveApp("com.apple.mail", to: "bottomLeft")
+        XCTAssertEqual(model.setup, before)
+        // Sorted there by its kind: it is listed at the end.
+        model.moveApp("com.microsoft.Outlook", to: "bottomLeft")
+        XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.map(\.bundleIdentifier),
+                       ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders", "com.microsoft.Outlook"])
+        // A zone that is not there changes nothing.
+        let listed = model.setup
+        model.moveApp("com.apple.mail", to: "nowhere")
+        XCTAssertEqual(model.setup, listed)
+    }
+
+    func testMoveAppIsCaseBlind() {
+        var model = model()
+        model.moveApp("COM.APPLE.MAIL", to: "middle")
+        XCTAssertEqual(model.setup.zones.flatMap(\.apps).filter { $0.bundleIdentifier.lowercased() == "com.apple.mail" }.count, 1)
+        XCTAssertEqual(model.setup.zone(id: "middle")?.apps.last?.bundleIdentifier.lowercased(), "com.apple.mail")
     }
 
     func testEveryListedAppKeepsItsListOrderAfterMoves() {
@@ -416,31 +422,42 @@ final class ZoneEditorModelTests: XCTestCase {
 
     // MARK: What sorting gives
 
-    func testAppsHereByKindAreTheOnesNoListNames() {
+    func testAutomaticAppsAreTheOnesNoListNamesSortedByName() {
         let model = model()
+        func app(_ id: String, _ name: String, browser: Bool = false) -> InstalledApp {
+            installed(id, name: name, browser: browser)
+        }
         let apps = [
-            installed("com.apple.mail"),                              // listed in Bottom left
-            installed("com.apple.reminders"),                         // listed
-            installed("com.microsoft.Outlook"),                       // planning kind
-            installed("com.apple.Safari", browser: true),             // browsers kind
-            installed("com.example.unknown"),                         // every other app
-            installed("com.t3tools.t3code"),                          // listed in Middle
-            installed("com.microsoft.Word"),                          // work kind
+            app("com.apple.mail", "Mail"),                           // listed in Bottom left
+            app("com.apple.reminders", "Reminders"),                 // listed
+            app("com.microsoft.Outlook", "Outlook"),                 // planning kind
+            app("com.example.alpha", "Alpha"),                       // every other app
+            app("com.apple.Safari", "Safari", browser: true),        // browsers kind
+            app("com.example.unknown", "Zed"),                       // every other app
+            app("com.example.other", "Beta"),                        // every other app
+            app("com.t3tools.t3code", "T3 Code"),                    // listed in Middle
+            app("com.microsoft.Word", "Word"),                       // work kind
         ]
-        XCTAssertEqual(model.appsHereByKind(in: "bottomLeft", installed: apps).map(\.id), ["com.microsoft.Outlook"])
-        XCTAssertEqual(model.appsHereByKind(in: "topLeft", installed: apps).map(\.id), ["com.apple.Safari"])
-        XCTAssertEqual(model.appsHereByKind(in: "middle", installed: apps).map(\.id), ["com.example.unknown", "com.microsoft.Word"])
-        XCTAssertEqual(model.appsHereByKind(in: "topRight", installed: apps), [])
+        XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: apps).map(\.id), ["com.microsoft.Outlook"])
+        XCTAssertEqual(model.automaticApps(in: "topLeft", installed: apps).map(\.id), ["com.apple.Safari"])
+        XCTAssertEqual(model.automaticApps(in: "middle", installed: apps).map(\.name), ["Alpha", "Beta", "Word", "Zed"],
+                       "by name, not in the order they were given")
+        XCTAssertEqual(model.automaticApps(in: "topRight", installed: apps), [])
     }
 
-    func testKeepHereListsTheAppAndItLeavesTheKindList() {
+    func testListingAnAutomaticAppTakesItOutOfTheAutomaticRows() {
         var model = model()
         let outlook = installed("com.microsoft.Outlook")
-        XCTAssertEqual(model.appsHereByKind(in: "bottomLeft", installed: [outlook]).count, 1)
+        XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]).count, 1)
         model.addApp("com.microsoft.Outlook", to: "bottomLeft")
-        XCTAssertEqual(model.appsHereByKind(in: "bottomLeft", installed: [outlook]), [])
+        XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]), [])
         XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft")
         XCTAssertEqual(model.zoneName(for: outlook), "Bottom left")
+        // And a role set at the same time keeps it listed here.
+        model.sortAutomatically("com.microsoft.Outlook")
+        model.addApp("com.microsoft.Outlook", to: "bottomLeft")
+        model.setRole(.main, for: "com.microsoft.Outlook", in: "bottomLeft")
+        XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.last?.role, .main)
     }
 
     func testZoneNameFollowsASetupChange() {
@@ -470,8 +487,6 @@ final class ZoneEditorModelTests: XCTestCase {
     // MARK: The words
 
     func testTheWordsAreThoseOfTheDesign() {
-        XCTAssertEqual(AppKind.allCases.map(\.title), ["Web browsers", "Reading, music and video",
-            "Mail, notes, files and plans", "Chat and calls", "Large work apps", "Every other app"])
         XCTAssertEqual(AppShape.allCases.map(\.title), ["Tall and narrow", "Wide, with sidebars", "Chat",
             "Music and video", "Web page", "Large document"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
@@ -484,8 +499,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(ZoneAnchor.gridOrder.count, 9)
         XCTAssertEqual(Set(ZoneAnchor.gridOrder), Set(ZoneAnchor.allCases))
         let words = ["hull", "satellite", "region", "category", "bundle", "boat", "star"]
-        var text = AppKind.allCases.flatMap { [$0.title, $0.groupName] }
-        text += AppShape.allCases.map(\.title) + ZoneLayoutKind.allCases.flatMap { [$0.title, $0.detail] }
+        let text = AppShape.allCases.map(\.title) + ZoneLayoutKind.allCases.flatMap { [$0.title, $0.detail] }
         for string in text {
             for word in words { XCTAssertFalse(string.lowercased().contains(word), "\(string): \(word)") }
         }
@@ -510,19 +524,18 @@ final class ZoneEditorModelTests: XCTestCase {
 
     func testAnyChainOfEditsLeavesAValidSetup() {
         var model = model()
-        let kinds = AppKind.allCases
         for step in 0..<200 {
             let zones = model.setup.zones
             let zone = zones[step % zones.count].id
             switch step % 9 {
             case 0: model.addZone()
-            case 1: model.setTakes(kinds[step % kinds.count], step % 2 == 0, for: zone)
+            case 1: model.moveApp("com.example.app\(step % 5)", to: zones[(step / 9) % zones.count].id)
             case 2: model.addApp("com.example.app\(step % 7)", to: zone)
             case 3: model.setAnchor(ZoneAnchor.allCases[step % 9], for: zone)
             case 4: model.setLayout(ZoneLayoutKind.allCases[step % 4], for: zone)
             case 5: if step % 18 == 5 { model.deleteZone(id: zone) }
             case 6: model.moveZones(from: [step % zones.count], to: (step * 3) % (zones.count + 1))
-            case 7: model.removeApp("com.example.app\(step % 7)", from: zone)
+            case 7: model.sortAutomatically("com.example.app\(step % 7)")
             default: model.setCover(Double(step % 11) / 10, for: zone)
             }
             assertValid(model)

@@ -4,32 +4,6 @@ import Foundation
 // The words the Zones window shows, in plain language: no engine names (hull, satellite,
 // category, bundle). One word for one item, as in the design's naming table.
 
-extension AppKind {
-    /// The name in the list of kinds that a zone takes.
-    public var title: String {
-        switch self {
-        case .browsers: "Web browsers"
-        case .reading: "Reading, music and video"
-        case .planning: "Mail, notes, files and plans"
-        case .chat: "Chat and calls"
-        case .work: "Large work apps"
-        case .other: "Every other app"
-        }
-    }
-
-    /// The name in a sentence about the apps of this kind: "… go to Middle."
-    public var groupName: String {
-        switch self {
-        case .browsers: "Web browsers"
-        case .reading: "Reading, music and video apps"
-        case .planning: "Mail, notes, files and plans apps"
-        case .chat: "Chat and calls apps"
-        case .work: "Large work apps"
-        case .other: "All other apps"
-        }
-    }
-}
-
 extension AppShape {
     /// The name in the size menu of a listed app.
     public var title: String {

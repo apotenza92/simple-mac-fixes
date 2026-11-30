@@ -75,33 +75,19 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// The last zone cannot go: a setup always has a zone for every other app.
     public var canDeleteZone: Bool { setup.zones.count > 1 }
 
-    /// What to ask before a zone goes (design 4.3): what happens to its apps and its kinds.
+    /// What to ask before a zone goes: what happens to its apps.
     public struct DeletionNote: Equatable, Sendable {
         public var title: String
         public var message: String
     }
 
-    /// The question for deleting a zone, for example "Delete Top right?" and "Its 3 apps go back
-    /// to sorting by themselves. Reading, music and video apps go to Middle." Nil when the zone
-    /// cannot be deleted.
+    /// The question for deleting a zone: "Delete Top right?" and "Its apps will go back to
+    /// sorting by themselves." Nil when the zone cannot be deleted. It names no kinds: the kinds
+    /// of the zone go to the zone that takes every other app (`ArrangeSetup.deletingZone`), and
+    /// the person sees only that the apps sort by themselves again.
     public func deletionNote(for id: Zone.ID) -> DeletionNote? {
         guard canDeleteZone, let zone = setup.zone(id: id) else { return nil }
-        let after = setup.deletingZone(id: id)
-        var sentences: [String] = []
-        switch zone.apps.count {
-        case 0: break
-        case 1: sentences.append("Its app goes back to sorting by itself.")
-        default: sentences.append("Its \(zone.apps.count) apps go back to sorting by themselves.")
-        }
-        // The kinds go together to one zone, the one that takes every other app after the delete.
-        let kinds = AppKind.allCases.filter { zone.takes.contains($0) }
-        if let first = kinds.first, let target = after.zones.first(where: { $0.takes.contains(first) }) {
-            let names = kinds.map(\.groupName)
-            let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
-            sentences.append("\(list) go to \(target.name).")
-        }
-        if sentences.isEmpty { sentences.append("Nothing else changes.") }
-        return DeletionNote(title: "Delete \(zone.name)?", message: sentences.joined(separator: " "))
+        return DeletionNote(title: "Delete \(zone.name)?", message: "Its apps will go back to sorting by themselves.")
     }
 
     /// Deletes a zone through `ArrangeSetup.deletingZone(id:)`. Chooses the zone before it, or the
@@ -191,25 +177,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
         edit(id) { $0.otherAppsSize = size }
     }
 
-    // MARK: Kinds
-
-    /// Checks or unchecks a kind for a zone. Checking moves the kind from the zone that had it.
-    /// "Every other app" cannot be unchecked: check it in another zone to move it.
-    public mutating func setTakes(_ kind: AppKind, _ takes: Bool, for id: Zone.ID) {
-        guard setup.zone(id: id) != nil else { return }
-        if takes {
-            for index in setup.zones.indices { setup.zones[index].takes.remove(kind) }
-            edit(id) { $0.takes.insert(kind) }
-        } else if kind != .other {
-            edit(id) { $0.takes.remove(kind) }
-        }
-    }
-
-    /// The zone that takes a kind now, for the grey name beside its check box.
-    public func zone(taking kind: AppKind) -> Zone? {
-        setup.zones.first { $0.takes.contains(kind) }
-    }
-
     // MARK: Listed apps
 
     /// Lists an app in a zone, at `index` or at the end. An app is listed in one zone only, so it
@@ -229,9 +196,22 @@ public struct ZoneEditorModel: Equatable, Sendable {
         commit()
     }
 
-    /// Takes an app out of a zone's list. It then goes where its kind goes.
-    public mutating func removeApp(_ bundleIdentifier: String, from id: Zone.ID) {
-        edit(id) { zone in zone.apps.removeAll { Self.same($0.bundleIdentifier, bundleIdentifier) } }
+    /// Moves an app to another zone: lists it at the end of that zone's list and takes it out of
+    /// any other list. It keeps the role and the size it had. An app that is listed in that zone
+    /// already stays where it is; one that sorts there by itself is listed there.
+    public mutating func moveApp(_ bundleIdentifier: String, to id: Zone.ID) {
+        guard let target = setup.zone(id: id) else { return }
+        if target.apps.contains(where: { Self.same($0.bundleIdentifier, bundleIdentifier) }) { return }
+        addApp(bundleIdentifier, to: id)
+    }
+
+    /// Takes an app out of every list, so it goes back to sorting by itself (by its kind, or to
+    /// the zone that takes every other app).
+    public mutating func sortAutomatically(_ bundleIdentifier: String) {
+        for index in setup.zones.indices {
+            setup.zones[index].apps.removeAll { Self.same($0.bundleIdentifier, bundleIdentifier) }
+        }
+        commit()
     }
 
     /// Moves apps in a zone's list, as a drag in a list does (see `moveZones`).
@@ -261,13 +241,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
         setup.zone(id: zoneID(for: app))?.name ?? ""
     }
 
-    /// "Also here because of their kind": the installed apps that this zone gets by sorting, that
-    /// no list names. Keep Here lists one of them (`addApp`).
-    public func appsHereByKind(in id: Zone.ID, installed: [InstalledApp]) -> [InstalledApp] {
+    /// The installed apps that this zone gets by sorting, because no list names them, by name.
+    /// A row of each shows below the listed apps, with "Automatic".
+    public func automaticApps(in id: Zone.ID, installed: [InstalledApp]) -> [InstalledApp] {
         let zones = AppZones(setup: setup)
-        return installed.filter { app in
-            zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id
-        }
+        return installed
+            .filter { app in zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: Helpers
