@@ -59,6 +59,23 @@ public final class GreenButtonMaximizeFeature {
         return actionEngine.perform(mode: optionPressed ? .fullScreen : .maximize, context: context).handled
     }
 
+    /// Maximizes every window given, as its green button does, so a title-bar drag or the green
+    /// button puts each back. Windows maximized already, in full screen or that cannot be
+    /// resized stay as they are. The windows move at once, with no animation. Works with the
+    /// green-button fix off too: the user asked for Maximize All from the menu and a keyboard
+    /// shortcut.
+    /// Call it off the main thread.
+    public func maximizeAll(_ windows: [AXUIElement]) {
+        let contexts = windows.compactMap { accessibility.context(forWindow: $0) }
+            .filter { !$0.isFullScreen && $0.isResizable && !maximizeStrategy.isCurrentlyManagedMaximized($0) }
+        // With no animation, as fast as possible (the user's request).
+        maximizeStrategy.animationsOff = true
+        defer { maximizeStrategy.animationsOff = false }
+        DispatchQueue.concurrentPerform(iterations: contexts.count) { index in
+            _ = actionEngine.perform(mode: .maximize, context: contexts[index])
+        }
+    }
+
     public func stop() {
         guard started else { return }
         service.stop(reason: nil)

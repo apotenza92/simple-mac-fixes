@@ -43,10 +43,15 @@ let package = Package(
                 .linkedFramework("IOKit"),
             ]
         ),
+        // On demand: the windows of each kind of app to one corner or the middle.
+        .target(
+            name: "ArrangeWindowsFeature",
+            linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]
+        ),
         .executableTarget(
             name: "SimpleMacFixes",
             dependencies: [
-                "SimpleMacFixesCore", "MaximizeFeature", "DockExposeFeature", "KeyboardControlFeature",
+                "SimpleMacFixesCore", "MaximizeFeature", "DockExposeFeature", "KeyboardControlFeature", "ArrangeWindowsFeature",
                 .product(name: "PermissionFlow", package: "PermissionFlow"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
@@ -60,6 +65,7 @@ let package = Package(
         .testTarget(name: "KeyboardControlFeatureTests", dependencies: ["KeyboardControlFeature"]),
         .testTarget(name: "DockExposeFeatureTests", dependencies: ["DockExposeFeature"]),
         .testTarget(name: "MaximizeFeatureTests", dependencies: ["MaximizeFeature"]),
+        .testTarget(name: "ArrangeWindowsFeatureTests", dependencies: ["ArrangeWindowsFeature"]),
     ],
     swiftLanguageVersions: [.v5]
 )

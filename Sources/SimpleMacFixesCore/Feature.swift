@@ -8,6 +8,7 @@ public enum Feature: String, CaseIterable, Identifiable {
     case greenButtonMaximize
     case dockWindowPreviews
     case dockFolderFinder
+    case fitDock
     case instantDock
     case instantSpaces
     case desktopShortcuts
@@ -22,6 +23,7 @@ public enum Feature: String, CaseIterable, Identifiable {
         case .instantSpaces: "Instant space switching"
         case .desktopShortcuts: "Space shortcuts"
         case .instantDock: "Instant Dock"
+        case .fitDock: "Fit the Dock to the screen"
         case .dockWindowPreviews: "Window previews in the Dock"
         case .dockFolderFinder: "Open Dock folders in Finder"
         }
@@ -46,6 +48,9 @@ public enum Feature: String, CaseIterable, Identifiable {
             "Turns off the slide when you move between spaces with your keyboard shortcuts, so the next space shows at once."
         case .desktopShortcuts:
             "Extra keyboard shortcuts for getting around your spaces."
+        case .fitDock:
+            "Sets the Dock's size to suit the main screen: 32, 48 or 64 points. "
+                + "Your own Dock settings come back when you turn this off."
         case .instantDock:
             "Turns off the Dock’s animations. A hidden Dock shows as soon as you point at it, "
                 + "and window previews open and close with no fade."
@@ -77,7 +82,7 @@ public enum Feature: String, CaseIterable, Identifiable {
     /// already use, wait to be turned on.
     public var enabledByDefault: Bool {
         switch self {
-        case .instantDock, .instantSpaces, .desktopShortcuts: false
+        case .instantDock, .instantSpaces, .desktopShortcuts, .fitDock: false
         default: true
         }
     }
@@ -94,7 +99,7 @@ public enum Feature: String, CaseIterable, Identifiable {
         case .greenButtonMaximize: .greenButtonMaximize
         case .dockWindowPreviews, .dockFolderFinder: .dockClicks
         case .instantSpaces, .desktopShortcuts: .spaceSwitching
-        case .instantDock: .dockHiding
+        case .instantDock, .fitDock: .dockHiding
         }
     }
 }

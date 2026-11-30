@@ -54,6 +54,10 @@ cp "${repo_dir}/Resources/Info.plist" "${plist}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${display_name}" "${plist}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName ${display_name}" "${plist}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${bundle_identifier}" "${plist}"
+# The dev build answers its own link, so a link never reaches the wrong copy.
+if [[ "${bundle_identifier}" == *.dev ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 simplemacfixes-dev" "${plist}"
+fi
 if [[ -n "${SIMPLEMACFIXES_VERSION:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SIMPLEMACFIXES_VERSION}" "${plist}"
 fi

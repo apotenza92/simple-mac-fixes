@@ -56,6 +56,13 @@ final class MaximizeStrategy: MaximizePerforming, @unchecked Sendable {
     private let dragPositionQueue = DispatchQueue(label: "Macsimize.DragRestorePosition", qos: .userInteractive)
     private let animates: () -> Bool
     private let gap: () -> CGFloat
+    private let animationsLock = NSLock()
+    private var storedAnimationsOff = false
+    /// On while Maximize All runs: every window goes to its place at once (the user's request).
+    var animationsOff: Bool {
+        get { animationsLock.lock(); defer { animationsLock.unlock() }; return storedAnimationsOff }
+        set { animationsLock.lock(); storedAnimationsOff = newValue; animationsLock.unlock() }
+    }
 
     init(
         frameStore: WindowFrameStore,
@@ -157,7 +164,7 @@ final class MaximizeStrategy: MaximizePerforming, @unchecked Sendable {
             AXHelpers.cgRect(of: context.windowElement)
         }
 
-        if context.canSetPosition, animates() {
+        if context.canSetPosition, animates(), !animationsOff {
             // One step for each frame of the display, with the size and the position
             // written at the same instant (see `writeFrame`). Filmed at 120 frames a
             // second: with steps at 60 a second, the position and the size written one

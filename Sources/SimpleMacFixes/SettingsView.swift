@@ -1,20 +1,21 @@
 import AppKit
+import ArrangeWindowsFeature
 import KeyboardControlFeature
 import SimpleMacFixesCore
 import SwiftUI
 
 /// The tabs along the top of Settings, as in the system's own apps. The toolbar sizes each
 /// tab to its label, so every label is one short word and the tabs come out evenly spaced.
+/// Each tab is wide, with two columns, so no tab gets tall (the user's request: the Windows
+/// tab was too tall); the six tabs were merged into four.
 enum SettingsTab: String, CaseIterable {
-    case general, dock, windows, finder, mouse, keyboard
+    case general, windows, fixes, keyboard
 
     var title: String {
         switch self {
         case .general: "General"
-        case .dock: "Dock"
         case .windows: "Windows"
-        case .finder: "Finder"
-        case .mouse: "Mouse"
+        case .fixes: "Fixes"
         case .keyboard: "Keyboard"
         }
     }
@@ -22,10 +23,8 @@ enum SettingsTab: String, CaseIterable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .dock: "dock.rectangle"
         case .windows: "macwindow.on.rectangle"
-        case .finder: "folder"
-        case .mouse: "computermouse"
+        case .fixes: "wrench.and.screwdriver"
         case .keyboard: "keyboard"
         }
     }
@@ -34,15 +33,50 @@ enum SettingsTab: String, CaseIterable {
     var features: [Feature] { Feature.allCases.filter { $0.settingsTab == self } }
 }
 
+/// A group of fixes with a name, shown as one section.
+enum FixGroup: CaseIterable {
+    case maximize, spaces, dock, finder, mouse
+
+    var title: String {
+        switch self {
+        case .maximize: "Maximize"
+        case .spaces: "Spaces"
+        case .dock: "Dock"
+        case .finder: "Finder"
+        case .mouse: "Mouse"
+        }
+    }
+
+    /// The line under the section's name.
+    var detail: String {
+        switch self {
+        case .maximize: "How a window fills the screen from its green button or title bar."
+        case .spaces: "Faster ways to move between your spaces."
+        case .dock: "How the Dock shows windows, folders and itself."
+        case .finder: "Moving files with the keyboard."
+        case .mouse: "How a mouse scrolls."
+        }
+    }
+
+    var features: [Feature] { Feature.allCases.filter { $0.group == self } }
+}
+
 extension Feature {
-    /// Every fix is on one tab; a new fix does not build until it has one.
-    var settingsTab: SettingsTab {
+    /// Every fix is in one group; a new fix does not build until it has one.
+    var group: FixGroup {
         switch self {
         case .finderCut: .finder
         case .mouseScrollReversal: .mouse
-        case .greenButtonMaximize, .instantSpaces, .desktopShortcuts: .windows
-        case .dockWindowPreviews, .dockFolderFinder, .instantDock: .dock
+        case .greenButtonMaximize: .maximize
+        case .instantSpaces, .desktopShortcuts: .spaces
+        case .dockWindowPreviews, .dockFolderFinder, .instantDock, .fitDock: .dock
         }
+    }
+
+    /// Placing windows (Maximize, Arrange) is on Windows, at the user's request; every other
+    /// fix is on Fixes.
+    var settingsTab: SettingsTab {
+        group == .maximize ? .windows : .fixes
     }
 }
 
@@ -60,25 +94,55 @@ struct SettingsView: View {
     @ObservedObject var displayConnections: DisplayConnectionController
     @State private var confirmsReset = false
 
+    /// The width of each of a tab's two columns.
+    static let columnWidth: CGFloat = 460
+
     var body: some View {
-        Form {
-            switch tab {
-            case .general: general
-            case .keyboard: keys
-            case .dock, .windows, .finder, .mouse: fixes
-            }
+        HStack(alignment: .top, spacing: 0) {
+            column { left }
+            column { right }
         }
-        .formStyle(.grouped)
         // Fills the window, which takes the tab's height; the content stays at the top while
         // the window grows or shrinks.
-        .frame(width: 520)
+        .frame(width: Self.columnWidth * 2)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Form { content() }
+            .formStyle(.grouped)
+            .frame(width: Self.columnWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
+    }
+
     @ViewBuilder
-    private var fixes: some View {
+    private var left: some View {
+        switch tab {
+        case .general: general
+        case .windows: fixes(.maximize)
+        case .fixes:
+            fixes(.dock)
+            fixes(.finder)
+        case .keyboard: volume
+        }
+    }
+
+    @ViewBuilder
+    private var right: some View {
+        switch tab {
+        case .general: permissions
+        case .windows: arrangeWindows
+        case .fixes:
+            fixes(.spaces)
+            fixes(.mouse)
+        case .keyboard: brightnessSection
+        }
+    }
+
+    @ViewBuilder
+    private func fixes(_ group: FixGroup) -> some View {
         Section {
-            ForEach(tab.features) { feature in
+            ForEach(group.features) { feature in
                 Group {
                     Toggle(isOn: Binding(
                         get: { features.isEnabled(feature) },
@@ -114,16 +178,39 @@ struct SettingsView: View {
                     .padding(.leading, 20)
                     .disabled(!features.isActive(.greenButtonMaximize))
                 }
-                if isLastInArea(feature) {
+                if isLastInArea(feature, of: group) {
                     conflictNote(for: feature.conflictArea,
                                  active: Feature.allCases.contains { $0.conflictArea == feature.conflictArea && features.isActive($0) })
                 }
             }
+        } header: {
+            heading(group.title, group.detail)
         }
     }
 
     @ViewBuilder
-    private var keys: some View {
+    private var arrangeWindows: some View {
+        Section {
+            ForEach(WindowRegion.allCases, id: \.self) { region in
+                RegionRow(region: region, features: features)
+            }
+            HStack {
+                Button("Arrange Now") { features.arrangeWindows() }
+                Spacer()
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(AppIdentity.arrangeWindowsLink, forType: .string)
+                }
+            }
+        } header: {
+            heading("Arrange windows",
+                    "Puts each kind of app in a corner of the main screen or in the middle, at a size that shows "
+                        + "its sidebars. A part of every window stays in view to click. Use Edit to move an app.")
+        }
+    }
+
+    @ViewBuilder
+    private var volume: some View {
         Section {
             Toggle(isOn: $audio.isEnabled) {
                 Text("Volume keys")
@@ -137,7 +224,10 @@ struct SettingsView: View {
         } header: {
             heading("Volume", "How loud your Mac plays, from the volume keys or the slider.")
         }
+    }
 
+    @ViewBuilder
+    private var brightnessSection: some View {
         Section {
             Toggle(isOn: $brightness.isEnabled) {
                 Text("Brightness keys")
@@ -206,6 +296,8 @@ struct SettingsView: View {
                     Text("To return to Settings, open \(AppIdentity.name) again.")
                 }
             }
+        } header: {
+            heading("General", "How \(AppIdentity.name) starts and where it shows.")
         }
 
         Section {
@@ -229,13 +321,6 @@ struct SettingsView: View {
         }
 
         Section {
-            PermissionsView(model: model)
-                .padding(.vertical, 4)
-        } header: {
-            heading("Permissions", "What your Mac must allow for the fixes to work. Open Settings takes you to the place to allow it.")
-        }
-
-        Section {
             Button("Reset Settings…") { confirmsReset = true }
         }
         .alert("Reset all settings?", isPresented: $confirmsReset) {
@@ -244,6 +329,16 @@ struct SettingsView: View {
         } message: {
             Text("All switches go back to how they were when you first installed \(AppIdentity.name). "
                  + "Launch at login, your screens and permissions stay as they are.")
+        }
+    }
+
+    @ViewBuilder
+    private var permissions: some View {
+        Section {
+            PermissionsView(model: model)
+                .padding(.vertical, 4)
+        } header: {
+            heading("Permissions", "What your Mac must allow for the fixes to work. Open Settings takes you to the place to allow it.")
         }
     }
 
@@ -259,9 +354,9 @@ struct SettingsView: View {
         updates.resetSchedule()
     }
 
-    private func isLastInArea(_ feature: Feature) -> Bool {
-        guard let index = tab.features.firstIndex(of: feature) else { return false }
-        return tab.features.dropFirst(index + 1).first?.conflictArea != feature.conflictArea
+    private func isLastInArea(_ feature: Feature, of group: FixGroup) -> Bool {
+        guard let index = group.features.firstIndex(of: feature) else { return false }
+        return group.features.dropFirst(index + 1).first?.conflictArea != feature.conflictArea
     }
 
     @ViewBuilder
@@ -296,18 +391,16 @@ struct SettingsView: View {
 }
 
 extension SettingsTab {
-    var size: CGSize { CGSize(width: 520, height: height) }
+    var size: CGSize { CGSize(width: SettingsView.columnWidth * 2, height: height) }
 
     /// Used only when the tab's content cannot be measured: the window takes the height of
     /// each tab's content as it changes tab (`SettingsTabsController.fittedSize`).
     var height: CGFloat {
         switch self {
-        case .general: 620
-        case .dock: 255
-        case .windows: 370
-        // Room for a note about another app that does the same thing.
-        case .finder, .mouse: 150
-        case .keyboard: 490
+        case .general: 420
+        case .windows: 420
+        case .fixes: 300
+        case .keyboard: 300
         }
     }
 }
@@ -329,6 +422,8 @@ final class SettingsWindowController {
     }
 
     func show() {
+        // Apps installed or removed since Settings last showed.
+        features.refreshInstalledApps()
         if window == nil {
             // The system's toolbar tabs, the same control SwiftUI's own Settings window uses.
             let tabs = SettingsTabsController()
@@ -408,25 +503,78 @@ extension SettingsTabsController {
     /// The tab's content height, so nothing scrolls, up to what fits on the window's screen.
     /// Measured each time, since a note can come or go. `tab.size` when it cannot be measured.
     static func fittedSize(of item: NSTabViewItem, tab: SettingsTab, in window: NSWindow?) -> CGSize {
-        // The form scrolls inside its own scroll view, so its fitting size is not its
-        // content's height. The scroll view's content has that height.
+        // Each column's form scrolls inside its own scroll view, so its fitting size is not its
+        // content's height. The scroll view's content has that height; the taller column wins.
         guard let view = item.viewController?.view else { return tab.size }
         view.layoutSubtreeIfNeeded()
-        guard let scrollView = Self.scrollView(in: view), let document = scrollView.documentView else { return tab.size }
-        let fitting = document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
-            + (view.bounds.height - scrollView.frame.height)
+        let fitting = Self.scrollViews(in: view).compactMap { scrollView -> CGFloat? in
+            guard let document = scrollView.documentView else { return nil }
+            return document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
+                + (view.bounds.height - scrollView.frame.height)
+        }.max() ?? 0
         guard fitting > 0 else { return tab.size }
         let toolbar = window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0
         let room = (window?.screen ?? NSScreen.main).map { $0.visibleFrame.height - toolbar } ?? .greatestFiniteMagnitude
         return CGSize(width: tab.size.width, height: min(fitting.rounded(.up), room))
     }
 
-    private static func scrollView(in view: NSView) -> NSScrollView? {
-        if let scrollView = view as? NSScrollView { return scrollView }
-        for subview in view.subviews {
-            if let found = scrollView(in: subview) { return found }
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        if let scrollView = view as? NSScrollView { return [scrollView] }
+        return view.subviews.flatMap { scrollViews(in: $0) }
+    }
+}
+
+/// One region with the installed apps that go there, and a menu to move an app to
+/// another region or back to where the app sorts it by itself.
+private struct RegionRow: View {
+    let region: WindowRegion
+    @ObservedObject var features: FeatureController
+
+    var body: some View {
+        let regions = features.appRegions
+        let apps = features.installedApps.filter { regions.region(for: $0.info) == region }
+        LabeledContent {
+            Menu("Edit") {
+                Button("Add App…") { addApp() }
+                if !apps.isEmpty { Divider() }
+                ForEach(apps) { app in
+                    Menu(app.name) {
+                        ForEach(WindowRegion.allCases.filter { $0 != region }, id: \.self) { other in
+                            Button("Move to \(other.title)") { choose(other, for: app) }
+                        }
+                        if let id = app.info.bundleIdentifier, regions.isChosen(id) {
+                            Divider()
+                            Button("Sort Automatically") { features.appRegions.clearChoice(for: id) }
+                        }
+                    }
+                }
+            }
+            .fixedSize()
+        } label: {
+            Text(region.title)
+            Text(apps.isEmpty ? region.kind : region.kind + ": " + apps.map(\.name).joined(separator: ", "))
+                .lineLimit(2)
         }
-        return nil
+    }
+
+    private func choose(_ region: WindowRegion, for app: InstalledApp) {
+        guard let id = app.info.bundleIdentifier else { return }
+        features.appRegions.choose(region, for: id)
+    }
+
+    /// An app added here leaves any other region.
+    private func addApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK else { return }
+        var regions = features.appRegions
+        for url in panel.urls {
+            if let id = Bundle(url: url)?.bundleIdentifier { regions.choose(region, for: id) }
+        }
+        features.appRegions = regions
     }
 }
 
