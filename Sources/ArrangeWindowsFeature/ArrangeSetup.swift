@@ -146,7 +146,11 @@ public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// The size of a window with no shape of its own, at the user's request their Raycast sizes.
+/// A size of window. Two uses, kept apart:
+/// - a zone's size for other apps (`Zone.otherAppsSize`), for an app with no shape of its own: the
+///   fixed size in `size`, the user's Raycast sizes;
+/// - the size the person chooses for one app (`ZoneApp.size`): a template, `rule`, a share of each
+///   screen.
 public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
     case extraSmall, small, medium, large, extraLarge
 
@@ -178,7 +182,7 @@ extension ZoneWindowSize {
 }
 
 /// Whether an app's windows are main windows or go round them (Main and around only).
-public enum AppRole: String, Codable, Sendable {
+public enum AppRole: String, Codable, CaseIterable, Sendable {
     case main, around
 }
 
@@ -188,13 +192,39 @@ public struct ZoneApp: Codable, Equatable, Sendable {
     public var bundleIdentifier: String
     /// Nil: automatic (main when its shape is `.document`).
     public var role: AppRole?
-    /// Nil: automatic (`AppProfiles.shape`).
-    public var shape: AppShape?
+    /// Nil: the app's own size (`AppProfiles.shape`). Else a template (`ZoneWindowSize.rule`): a
+    /// share of each screen, so one choice scales on every screen.
+    public var size: ZoneWindowSize?
 
-    public init(bundleIdentifier: String, role: AppRole? = nil, shape: AppShape? = nil) {
+    public init(bundleIdentifier: String, role: AppRole? = nil, size: ZoneWindowSize? = nil) {
         self.bundleIdentifier = bundleIdentifier
         self.role = role
-        self.shape = shape
+        self.size = size
+    }
+
+    private enum CodingKeys: String, CodingKey { case bundleIdentifier, role, size, shape }
+
+    /// A value saved before sizes had templates has a `shape` and no `size`: each shape becomes
+    /// the template nearest to it (`ZoneWindowSize.init(legacyShape:)`). A value that is not known
+    /// gives the app's own size.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIdentifier = try values.decode(String.self, forKey: .bundleIdentifier)
+        role = (try? values.decodeIfPresent(AppRole.self, forKey: .role)) ?? nil
+        if let size = (try? values.decodeIfPresent(ZoneWindowSize.self, forKey: .size)) ?? nil {
+            self.size = size
+        } else {
+            size = ((try? values.decodeIfPresent(String.self, forKey: .shape)) ?? nil)
+                .flatMap(ZoneWindowSize.init(legacyShape:))
+        }
+    }
+
+    /// Writes `size` only: the old `shape` key is not written again.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(bundleIdentifier, forKey: .bundleIdentifier)
+        try values.encodeIfPresent(role, forKey: .role)
+        try values.encodeIfPresent(size, forKey: .size)
     }
 }
 
@@ -429,5 +459,3 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         return setup.normalized()
     }
 }
-
-extension AppShape: Codable {}

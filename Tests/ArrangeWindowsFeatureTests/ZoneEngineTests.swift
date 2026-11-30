@@ -295,13 +295,17 @@ final class ZoneEngineTests: XCTestCase {
         // Claude as a main app.
         setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main)]
         XCTAssertTrue(PlanApp(info: S.claude, zones: AppZones(setup: setup), screen: S.large.size).isHull)
-        // A listed shape: Messages as a web page is the size of a browser.
-        setup.zones[3].apps = [ZoneApp(bundleIdentifier: "com.apple.MobileSMS", shape: .browser)]
-        XCTAssertEqual(PlanApp(info: S.messages, zones: AppZones(setup: setup), screen: S.large.size).size,
-                       AppShape.browser.rule.size(on: S.large.size))
-        // A listed document shape with no role makes it a main app.
-        setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.example.unknown", shape: .document)]
-        XCTAssertTrue(PlanApp(info: S.unknown, zones: AppZones(setup: setup), screen: S.large.size).isHull)
+        // A listed size: Messages at Extra large is the size of that template on any screen.
+        setup.zones[3].apps = [ZoneApp(bundleIdentifier: "com.apple.MobileSMS", size: .extraLarge)]
+        for screen in [S.large.size, AppProfiles.compactArea] {
+            XCTAssertEqual(PlanApp(info: S.messages, zones: AppZones(setup: setup), screen: screen).size,
+                           AppProfiles.size(for: S.messages, otherAppsSize: .extraSmall, chosen: .extraLarge, screen: screen))
+        }
+        XCTAssertGreaterThan(PlanApp(info: S.messages, zones: AppZones(setup: setup), screen: S.large.size).size.width,
+                             AppShape.chat.rule.size(on: S.large.size).width, "larger than Messages' own size")
+        // A size is not a role: with no role an app that is not a document app is not a main app.
+        setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.example.unknown", size: .large)]
+        XCTAssertFalse(PlanApp(info: S.unknown, zones: AppZones(setup: setup), screen: S.large.size).isHull)
     }
 
     /// Ranks come from the zone's list: the first listed app is lowest and in front.
