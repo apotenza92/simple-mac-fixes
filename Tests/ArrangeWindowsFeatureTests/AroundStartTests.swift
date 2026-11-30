@@ -6,24 +6,24 @@ import XCTest
 final class AroundStartTests: XCTestCase {
     private typealias P = WindowLayout.StarPlace
 
-    /// The order of the six places for each of the 8 starts and 2 directions.
+    /// The order of the six places for each of the 8 starts and 2 directions: one unbroken round.
     private let orders: [(AroundStart, AroundDirection, [P])] = [
-        (.topRight, .clockwise, [.topRight, .bottomRight, .bottomLeft, .topLeft, .right, .left]),
-        (.topRight, .anticlockwise, [.topRight, .topLeft, .bottomLeft, .bottomRight, .right, .left]),
-        (.right, .clockwise, [.right, .bottomRight, .bottomLeft, .topLeft, .topRight, .left]),
-        (.right, .anticlockwise, [.right, .topRight, .topLeft, .bottomLeft, .bottomRight, .left]),
-        (.bottomRight, .clockwise, [.bottomRight, .bottomLeft, .topLeft, .topRight, .right, .left]),
-        (.bottomRight, .anticlockwise, [.bottomRight, .topRight, .topLeft, .bottomLeft, .right, .left]),
-        (.bottom, .clockwise, [.bottomLeft, .topLeft, .topRight, .bottomRight, .left, .right]),
-        (.bottom, .anticlockwise, [.bottomRight, .topRight, .topLeft, .bottomLeft, .right, .left]),
-        (.bottomLeft, .clockwise, [.bottomLeft, .topLeft, .topRight, .bottomRight, .left, .right]),
-        (.bottomLeft, .anticlockwise, [.bottomLeft, .bottomRight, .topRight, .topLeft, .left, .right]),
-        (.left, .clockwise, [.left, .topLeft, .topRight, .bottomRight, .bottomLeft, .right]),
-        (.left, .anticlockwise, [.left, .bottomLeft, .bottomRight, .topRight, .topLeft, .right]),
-        (.topLeft, .clockwise, [.topLeft, .topRight, .bottomRight, .bottomLeft, .left, .right]),
-        (.topLeft, .anticlockwise, [.topLeft, .bottomLeft, .bottomRight, .topRight, .left, .right]),
-        (.top, .clockwise, [.topRight, .bottomRight, .bottomLeft, .topLeft, .right, .left]),
-        (.top, .anticlockwise, [.topLeft, .bottomLeft, .bottomRight, .topRight, .left, .right]),
+        (.topRight, .clockwise, [.topRight, .right, .bottomRight, .bottomLeft, .left, .topLeft]),
+        (.topRight, .anticlockwise, [.topRight, .topLeft, .left, .bottomLeft, .bottomRight, .right]),
+        (.right, .clockwise, [.right, .bottomRight, .bottomLeft, .left, .topLeft, .topRight]),
+        (.right, .anticlockwise, [.right, .topRight, .topLeft, .left, .bottomLeft, .bottomRight]),
+        (.bottomRight, .clockwise, [.bottomRight, .bottomLeft, .left, .topLeft, .topRight, .right]),
+        (.bottomRight, .anticlockwise, [.bottomRight, .right, .topRight, .topLeft, .left, .bottomLeft]),
+        (.bottom, .clockwise, [.bottomLeft, .left, .topLeft, .topRight, .right, .bottomRight]),
+        (.bottom, .anticlockwise, [.bottomRight, .right, .topRight, .topLeft, .left, .bottomLeft]),
+        (.bottomLeft, .clockwise, [.bottomLeft, .left, .topLeft, .topRight, .right, .bottomRight]),
+        (.bottomLeft, .anticlockwise, [.bottomLeft, .bottomRight, .right, .topRight, .topLeft, .left]),
+        (.left, .clockwise, [.left, .topLeft, .topRight, .right, .bottomRight, .bottomLeft]),
+        (.left, .anticlockwise, [.left, .bottomLeft, .bottomRight, .right, .topRight, .topLeft]),
+        (.topLeft, .clockwise, [.topLeft, .topRight, .right, .bottomRight, .bottomLeft, .left]),
+        (.topLeft, .anticlockwise, [.topLeft, .left, .bottomLeft, .bottomRight, .right, .topRight]),
+        (.top, .clockwise, [.topRight, .right, .bottomRight, .bottomLeft, .left, .topLeft]),
+        (.top, .anticlockwise, [.topLeft, .left, .bottomLeft, .bottomRight, .right, .topRight]),
     ]
 
     func testThePlaceOrderOfEveryStartAndDirection() {
@@ -44,11 +44,10 @@ final class AroundStartTests: XCTestCase {
         }
     }
 
-    func testTheDefaultsAreTheOrderTheAppAlwaysHad() {
-        let always: [P] = [.topRight, .bottomRight, .bottomLeft, .topLeft, .right, .left]
+    func testTheDefaultsGoClockwiseFromTheTopRight() {
+        let always: [P] = [.topRight, .right, .bottomRight, .bottomLeft, .left, .topLeft]
         XCTAssertEqual(WindowLayout.places(hulls: 1), always)
         XCTAssertEqual(WindowLayout.places(hulls: 2), always)
-        XCTAssertEqual(WindowLayout.places(hulls: 1), P.allCases)
         XCTAssertEqual(MainAndAround().start, .topRight)
         XCTAssertEqual(MainAndAround().direction, .clockwise)
         XCTAssertEqual(ArrangeSetup.standard.zone(id: "middle")?.layout, .mainAndAround(MainAndAround()))

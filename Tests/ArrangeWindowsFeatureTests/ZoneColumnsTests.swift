@@ -332,11 +332,13 @@ final class ZoneColumnsTests: XCTestCase {
                 let list = [entry(S.t3, .main)] + order.map { entry(windows[$0], .around) }
                 let frames = plan(list, windows: windows, area: S.large, depths: depths)
                 let hull = frames[0]!
-                // The places in order: top right, bottom right, bottom left, top left.
-                let quadrant: (CGRect) -> String = { frame in
-                    (frame.midY < hull.midY ? "top" : "bottom") + (frame.midX > hull.midX ? "Right" : "Left")
+                // The places in order: top right, right, bottom right, bottom left.
+                let place: (CGRect) -> String = { frame in
+                    let side = frame.midX > hull.midX ? "Right" : "Left"
+                    if abs(frame.midY - hull.midY) < hull.height / 4 { return side.lowercased() }
+                    return (frame.midY < hull.midY ? "top" : "bottom") + side
                 }
-                XCTAssertEqual(order.map { quadrant(frames[$0]!) }, ["topRight", "bottomRight", "bottomLeft", "topLeft"],
+                XCTAssertEqual(order.map { place(frames[$0]!) }, ["topRight", "right", "bottomRight", "bottomLeft"],
                                "\(depths) \(order)")
             }
         }
@@ -388,7 +390,7 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertTrue(frames[3]!.midX > hull.midX && frames[3]!.midY < hull.midY)
         // Butter Paper is unplaced: behind T3 Code in the stack, so higher up.
         XCTAssertLessThan(frames[1]!.minY, frames[0]!.minY)
-        // A is unplaced: not on the first place.
-        XCTAssertFalse(frames[2]!.midX > hull.midX && frames[2]!.midY < hull.midY)
+        // A is unplaced: not on the first place (the top right corner).
+        XCTAssertFalse(frames[2]!.maxX > hull.maxX && frames[2]!.minY < hull.minY)
     }
 }
