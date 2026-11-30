@@ -52,7 +52,8 @@ final class ArrangePlannerTests: XCTestCase {
                 XCTFail("no golden plan for \(scenario.name)")
                 continue
             }
-            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario), area: scenario.area, gap: scenario.gap)
+            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario, setup: scenario.setup), area: scenario.area,
+                                           gap: scenario.gap, setup: scenario.setup)
             check(plan, against: golden, scenario.name)
         }
         XCTAssertEqual(Set(scenarios.map(\.name)), Set(PlannerGolden.plans.keys), "a golden plan has no scenario")
@@ -61,7 +62,8 @@ final class ArrangePlannerTests: XCTestCase {
     /// Every window of the input has one target, and its facts decide the zone.
     func testEveryWindowHasOneTarget() {
         for scenario in Sample.all {
-            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario), area: scenario.area, gap: scenario.gap)
+            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario, setup: scenario.setup), area: scenario.area,
+                                           gap: scenario.gap, setup: scenario.setup)
             XCTAssertEqual(plan.targets.map(\.id).sorted(), scenario.windows.map(\.id), scenario.name)
         }
     }
@@ -69,10 +71,11 @@ final class ArrangePlannerTests: XCTestCase {
     /// The same input gives the same plan every time (no use of a dictionary's order).
     func testThePlanDoesNotChangeBetweenRuns() {
         for scenario in Sample.all {
-            let entries = planEntries(for: scenario)
-            let first = ArrangePlanner.plan(entries: entries, area: scenario.area, gap: scenario.gap)
+            let entries = planEntries(for: scenario, setup: scenario.setup)
+            let first = ArrangePlanner.plan(entries: entries, area: scenario.area, gap: scenario.gap, setup: scenario.setup)
             for _ in 0..<5 {
-                XCTAssertEqual(ArrangePlanner.plan(entries: entries, area: scenario.area, gap: scenario.gap), first,
+                XCTAssertEqual(ArrangePlanner.plan(entries: entries, area: scenario.area, gap: scenario.gap,
+                                                   setup: scenario.setup), first,
                                scenario.name)
             }
         }
@@ -82,7 +85,8 @@ final class ArrangePlannerTests: XCTestCase {
     func testOnlyOtherZonesAreCut() {
         var cut = 0
         for scenario in Sample.all {
-            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario), area: scenario.area, gap: scenario.gap)
+            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario, setup: scenario.setup), area: scenario.area,
+                                           gap: scenario.gap, setup: scenario.setup)
             for target in plan.targets {
                 if ArrangeSetup.standard.zone(id: target.zone)?.keepsInReach == true {
                     XCTAssertEqual(target.trimmed, target.frame, scenario.name)

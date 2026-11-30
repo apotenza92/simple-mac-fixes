@@ -248,31 +248,7 @@ final class ZoneEngineTests: XCTestCase {
         }
     }
 
-    /// A whole-screen Main and around zone splits in two on an ultrawide; a half-room one does not.
-    func testAHalfRoomMainAndAroundZoneDoesNotSplit() {
-        let apps = [S.t3, S.word, S.finder, S.claude, S.unknown, S.other]
-        let whole = plan(apps, area: S.ultrawide, setup: .standard)
-        // Split: the two main windows side by side.
-        XCTAssertGreaterThan(abs(whole.targets.first { $0.id == 0 }!.frame.midX - whole.targets.first { $0.id == 1 }!.frame.midX), 500)
-        for room in [ZoneRoom.leftHalf, .rightHalf, .topHalf, .bottomHalf] {
-            var setup = ArrangeSetup.standard
-            let middle = setup.zones.firstIndex { $0.id == "middle" }!
-            setup.zones[middle].room = room
-            let result = plan(apps, area: S.ultrawide, setup: setup)
-            let inner = room.rect(in: S.ultrawide).insetBy(dx: 8, dy: 8)
-            let middleTargets = result.targets.filter { $0.zone == "middle" }
-            XCTAssertEqual(middleTargets.count, apps.count, "\(room)")
-            for target in middleTargets {
-                XCTAssertTrue(inner.contains(target.frame), "\(room): \(target.frame)")
-            }
-            // One stack: the main windows straight down from one another, one step apart.
-            let t3 = middleTargets.first { $0.id == 0 }!.frame, word = middleTargets.first { $0.id == 1 }!.frame
-            XCTAssertEqual(t3.minX, word.minX, "\(room)")
-            XCTAssertEqual(abs(t3.minY - word.minY), WindowLayout.step.height, "\(room)")
-        }
-    }
-
-    /// The first listed main app is hull 1 on an ultrawide; an app listed as Around is never a
+    /// The first listed main app is hull 1 with two main slots; an app listed as Around is never a
     /// main window; a listed shape sets the size.
     func testListedRolesAndShapes() {
         let apps = [S.t3, S.butter, S.finder, S.unknown]
@@ -281,8 +257,8 @@ final class ZoneEngineTests: XCTestCase {
         // Butter Paper first: now it goes to the right middle.
         setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.butterpaper.desktop", role: .main),
                                     ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main)]
-        let standard = plan(apps, area: S.ultrawide, setup: .standard).targets
-        let changed = plan(apps, area: S.ultrawide, setup: setup).targets
+        let standard = plan(apps, area: S.ultrawide, setup: S.twoMainSlots).targets
+        let changed = plan(apps, area: S.ultrawide, setup: S.mainSlots(2, in: setup)).targets
         XCTAssertGreaterThan(standard.first { $0.id == 0 }!.frame.midX, S.ultrawide.midX, "T3 Code on the right")
         XCTAssertGreaterThan(changed.first { $0.id == 1 }!.frame.midX, S.ultrawide.midX, "Butter Paper on the right")
 

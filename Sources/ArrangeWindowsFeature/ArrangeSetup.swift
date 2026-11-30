@@ -86,6 +86,7 @@ public enum AroundDirection: String, Codable, CaseIterable, Sendable {
 public struct MainAndAround: Codable, Equatable, Sendable {
     public static let overlapRange = 0.4...0.9
     public static let aroundShareRange = 0.4...0.8
+    public static let mainSlotsRange = 1...3
 
     /// How much of each around window lies over the main windows (`StarLayout` `overlap`).
     public var overlap: Double
@@ -95,16 +96,22 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     public var start: AroundStart
     /// The way the corners go round from `start`.
     public var direction: AroundDirection
+    /// How many middles the zone has, side by side (UI: Main slots), 1 to 3. Each middle has its
+    /// own main windows and its own round of around windows. The same on every screen and in
+    /// every room: the shape of the screen does not change it.
+    public var mainSlots: Int
 
     public init(overlap: Double = 0.7, aroundShare: Double = 0.65,
-                start: AroundStart = .topRight, direction: AroundDirection = .clockwise) {
+                start: AroundStart = .topRight, direction: AroundDirection = .clockwise,
+                mainSlots: Int = 1) {
         self.overlap = overlap
         self.aroundShare = aroundShare
         self.start = start
         self.direction = direction
+        self.mainSlots = mainSlots
     }
 
-    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction }
+    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction, mainSlots }
 
     /// A saved setup from before the start corner and the direction has neither: it loads as it
     /// always did (top right, clockwise). A value that is not known also gives the default.
@@ -114,16 +121,19 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         aroundShare = try values.decode(Double.self, forKey: .aroundShare)
         start = (try? values.decodeIfPresent(AroundStart.self, forKey: .start)) ?? .topRight
         direction = (try? values.decodeIfPresent(AroundDirection.self, forKey: .direction)) ?? .clockwise
+        // A saved setup from before Main slots has none: it loads with 1.
+        mainSlots = (try? values.decodeIfPresent(Int.self, forKey: .mainSlots)) ?? 1
     }
 
-    /// Both values inside their ranges.
+    /// Every value inside its range.
     var clamped: MainAndAround {
         func fit(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
             value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : fallback
         }
         return MainAndAround(overlap: fit(overlap, Self.overlapRange, 0.7),
                              aroundShare: fit(aroundShare, Self.aroundShareRange, 0.65),
-                             start: start, direction: direction)
+                             start: start, direction: direction,
+                             mainSlots: min(max(mainSlots, Self.mainSlotsRange.lowerBound), Self.mainSlotsRange.upperBound))
     }
 }
 

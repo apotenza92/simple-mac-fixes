@@ -298,10 +298,9 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertFalse(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.apple.finder", category: nil, isBrowser: false)))
     }
 
-    func testAnUltrawideHasTwoMiddles() {
+    func testTwoMiddlesSitSideBySide() {
         let ultrawide = CGRect(x: 0, y: 30, width: 3440, height: 1336)
-        XCTAssertTrue(WindowLayout.hasTwoMiddles(ultrawide))
-        XCTAssertFalse(WindowLayout.hasTwoMiddles(area))
+        XCTAssertEqual(WindowLayout.middleArea(0, of: ultrawide, count: 1), ultrawide)
         let left = WindowLayout.middleArea(0, of: ultrawide)
         let right = WindowLayout.middleArea(1, of: ultrawide)
         XCTAssertLessThan(left.midX, right.midX)
@@ -311,6 +310,18 @@ final class WindowLayoutTests: XCTestCase {
         let one = WindowLayout.star(hull: hull, satellite: CGSize(width: 900, height: 600), count: 2, in: left)
         let two = WindowLayout.star(hull: hull, satellite: CGSize(width: 900, height: 600), count: 2, in: right)
         XCTAssertLessThan(one.hull.intersection(two.hull).width, 200)
+    }
+
+    func testThreeMiddlesSitSideBySideInsideTheRoom() {
+        let middles = (0..<3).map { WindowLayout.middleArea($0, of: area, count: 3) }
+        XCTAssertEqual(middles.map(\.midX), [area.minX + area.width * 0.2, area.midX, area.minX + area.width * 0.8])
+        for middle in middles {
+            XCTAssertTrue(area.contains(middle))
+            XCTAssertEqual(middle.width, area.width * 0.4, accuracy: 0.01)
+        }
+        XCTAssertEqual(WindowLayout.middleOrder(count: 1), [0])
+        XCTAssertEqual(WindowLayout.middleOrder(count: 2), [1, 0])
+        XCTAssertEqual(WindowLayout.middleOrder(count: 3), [1, 2, 0])
     }
 
     func testTheHullStaysInTheCentreOnALaptop() {

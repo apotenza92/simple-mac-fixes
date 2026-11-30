@@ -178,6 +178,15 @@ public struct ZoneEditorModel: Equatable, Sendable {
         }
     }
 
+    /// How many main slots (middles) the zone has, side by side. Only in Main and around.
+    public mutating func setMainSlots(_ value: Int, for id: Zone.ID) {
+        edit(id) { zone in
+            guard case .mainAndAround(var values) = zone.layout else { return }
+            values.mainSlots = value
+            zone.layout = .mainAndAround(values)
+        }
+    }
+
     /// The corner where the first around window goes. Only in Main and around.
     public mutating func setStart(_ value: AroundStart, for id: Zone.ID) {
         edit(id) { zone in
@@ -289,13 +298,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The open apps of a zone and their place in the live preview's order for it: the number of
     /// the app's first window in the plan (Main 1, Around 2, or 1, 2, 3 in the other layouts), read
-    /// from the same plan as the preview (`LiveSample`) on the same screen. Keys are lowercased
+    /// from the same plan as the preview (`LiveSample`, with its placeholders) on the same screen. Keys are lowercased
     /// bundle identifiers. An app with no window in the zone has no rank.
     public func openRanks(in id: Zone.ID, windows: [OpenWindow], screen: CGRect) -> [String: Int] {
         guard !windows.isEmpty else { return [:] }
-        let sample = LiveSample.make(setup: setup, screen: screen, windows: windows)
+        let sample = LiveSample.make(setup: setup, screen: screen, windows: windows, zone: id)
         var ranks: [String: Int] = [:]
-        for item in sample.blocks.first(where: { $0.zone.id == id })?.items ?? [] where !item.isSample {
+        for item in sample.blocks.first(where: { $0.zone.id == id })?.items ?? [] where !item.isPlaceholder {
             guard let bundle = item.bundleIdentifier?.lowercased() else { continue }
             ranks[bundle] = min(ranks[bundle] ?? .max, item.label.number)
         }

@@ -18,6 +18,9 @@ struct Scenario {
     let area: CGRect
     let gap: CGFloat
     let windows: [SampleWindow]
+    /// The zones. The ultrawide scenarios were recorded when an ultrawide got two middles by
+    /// itself; now they set Main slots to 2 (`Sample.twoMainSlots`) and give the same plans.
+    var setup: ArrangeSetup = .standard
 }
 
 enum Sample {
@@ -81,6 +84,20 @@ enum Sample {
     static let ultrawide = CGRect(x: 0, y: 30, width: 3440, height: 1336)
     static let laptop = CGRect(x: 0, y: 33, width: 1470, height: 923)
 
+    /// The standard zones with Middle set to `slots` main slots.
+    static func mainSlots(_ slots: Int, in setup: ArrangeSetup = .standard) -> ArrangeSetup {
+        var setup = setup
+        let index = setup.zones.firstIndex { $0.id == "middle" }!
+        if case .mainAndAround(var values) = setup.zones[index].layout {
+            values.mainSlots = slots
+            setup.zones[index].layout = .mainAndAround(values)
+        }
+        return setup
+    }
+
+    /// The standard zones with two main slots in Middle: what an ultrawide got by itself before.
+    static let twoMainSlots = mainSlots(2)
+
     /// Windows of every region at once, the middle with two hulls.
     static let everyRegion: [AppInfo] = [
         chrome, chrome, reeder, music, mail, notes, calendar, reminders, messages, whatsapp, signal,
@@ -121,7 +138,7 @@ enum Sample {
             list.append(Scenario(name: "middle \(name) 1470x923", area: laptop, gap: 8,
                                  windows: windows(apps, in: laptop)))
         }
-        // An ultrawide: two middles.
+        // An ultrawide with two main slots: two middles.
         let wide: [(String, [AppInfo], [Int]?)] = [
             ("no hull", [finder, claude, unknown, other, unknown], nil),
             ("one hull", [t3, finder, claude, unknown, other, unknown], nil),
@@ -136,10 +153,10 @@ enum Sample {
         ]
         for (name, apps, depths) in wide {
             list.append(Scenario(name: "ultrawide \(name)", area: ultrawide, gap: 8,
-                                 windows: windows(apps, in: ultrawide, depths: depths)))
+                                 windows: windows(apps, in: ultrawide, depths: depths), setup: twoMainSlots))
         }
         list.append(Scenario(name: "ultrawide every region", area: ultrawide, gap: 8,
-                             windows: windows(everyRegion, in: ultrawide)))
+                             windows: windows(everyRegion, in: ultrawide), setup: twoMainSlots))
         // Chat and the apps with a place in their region's order.
         let chat: [(String, [AppInfo], [Int]?)] = [
             ("chat out of order", [signal, whatsapp, messenger, messages, slack], [0, 1, 2, 3, 4]),
@@ -184,7 +201,8 @@ enum Sample {
         list.append(Scenario(name: "kept sizes ultrawide", area: ultrawide, gap: 8,
                              windows: windows([t3, word, finder, claude, unknown, other], in: ultrawide,
                                               kept: [0: CGSize(width: 1500, height: 1000), 2: CGSize(width: 1100, height: 760),
-                                                     3: CGSize(width: 1300, height: 900)])))
+                                                     3: CGSize(width: 1300, height: 900)]),
+                             setup: twoMainSlots))
         list.append(Scenario(name: "nothing", area: large, gap: 8, windows: []))
         return list
     }

@@ -84,7 +84,7 @@ extension WindowLayout {
                             gap: CGFloat = margin, places cycle: [StarPlace] = StarPlace.allCases,
                             screen: CGSize? = nil, overlap: CGFloat = WindowLayout.overlap,
                             aroundShare: CGFloat = WindowLayout.satelliteShare, step: CGSize = WindowLayout.step) -> Star {
-        // Shapes count against the whole screen, also for one of an ultrawide's two middles.
+        // Shapes count against the whole screen, also for one of several middles (Main slots).
         let shapeWidth = shapeWidth(of: screen ?? area.size)
         let inner = area.insetBy(dx: gap, dy: gap)
         // Smaller than the hull, in the shape the sliding scale gives its width. When the height
@@ -209,19 +209,36 @@ extension WindowLayout {
         }
     }
 
-    /// A screen at least this many times as wide as it is high (an ultrawide) gets two middles.
-    public static let twoMiddlesRatio: CGFloat = 2.2
-
-    public static func hasTwoMiddles(_ area: CGRect) -> Bool {
-        area.width / max(1, area.height) >= twoMiddlesRatio
-    }
-
-    /// The room for the first (left) or second (right) middle: half the screen's width, centred
-    /// at 29% and 71% of it, between the corner groups, so the two stars hardly overlap.
-    public static func middleArea(_ index: Int, of area: CGRect) -> CGRect {
-        let width = area.width / 2
-        let centre = area.minX + area.width * (index == 0 ? 0.29 : 0.71)
+    /// The room for middle `index` (from the left) of `count` middles side by side (Main slots).
+    /// One middle has the whole room. Two have half the room's width each, centred at 29% and
+    /// 71% of it, between the corner groups, so the two stars hardly overlap. Three have 40% of
+    /// the width each, centred at 20%, 50% and 80%: each overlaps the next by a tenth of the room.
+    /// Their main windows are at most 30% of the room wide (`threeMiddlesSpacing`), so they do not
+    /// overlap.
+    public static func middleArea(_ index: Int, of area: CGRect, count: Int = 2) -> CGRect {
+        let share: CGFloat, centres: [CGFloat]
+        switch count {
+        case ...1: return area
+        case 2: (share, centres) = (0.5, [0.29, 0.71])
+        default: (share, centres) = (0.4, [0.5 - threeMiddlesSpacing, 0.5, 0.5 + threeMiddlesSpacing])
+        }
+        let width = area.width * share
+        let centre = area.minX + area.width * centres[min(max(0, index), centres.count - 1)]
         let x = min(max(area.minX, centre - width / 2), area.maxX - width)
         return CGRect(x: x, y: area.minY, width: width, height: area.height)
+    }
+
+    /// The distance between the centres of three middles, as a share of the room.
+    public static let threeMiddlesSpacing: CGFloat = 0.3
+
+    /// The order in which `count` middles take hull 1, hull 2 and so on, and the around windows
+    /// in turn: with two, the right one first (the user's choice); with three, the centre one,
+    /// then the right one, then the left one; with one, that one.
+    public static func middleOrder(count: Int) -> [Int] {
+        switch count {
+        case ...1: [0]
+        case 2: [1, 0]
+        default: [1, 2, 0]
+        }
     }
 }

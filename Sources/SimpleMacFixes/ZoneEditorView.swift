@@ -3,7 +3,7 @@ import ArrangeWindowsFeature
 import SwiftUI
 
 /// The Zones window's content: the list of zones down the left; to its right, at the top, the live
-/// preview of the windows that are open now, placed by the real planner (`LivePreview`), as large
+/// preview of the chosen zone's open windows, placed by the real planner (`LivePreview`), as large
 /// as its 45% of the height allows; under it the apps of the zone on the left (a Main and around
 /// zone stacks its Main and Around lists, so each row is one line) and the form for the chosen
 /// zone on the right; Restore Defaults and Arrange Now along the bottom. Every change goes
@@ -162,12 +162,12 @@ struct ZoneEditorView: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Text("Preview").font(.headline)
-                Text("Your open windows, placed as Arrange Now would place them. A zone with none open shows faint examples.")
+                Text("This zone only: your open windows, placed as Arrange Now would place them. Faint windows show the places that are left.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help("Your open windows, placed as Arrange Now would place them. A zone with no open window shows faint examples.")
+                    .help("This zone only: your open windows, placed as Arrange Now would place them. Faint windows show the places that are left.")
                 Spacer(minLength: 0)
                 Picker("Screen", selection: $screen) {
                     ForEach(ZonePreviewScreen.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -175,11 +175,8 @@ struct ZoneEditorView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            LivePreview(setup: model.setup, screen: previewScreen,
-                        windows: openWindows.windows, installed: features.installedApps,
-                        selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } }) { id in
-                edit { $0.select(id) }
-            }
+            LivePreview(setup: model.setup, screen: previewScreen, windows: openWindows.windows,
+                        selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 16)
@@ -189,7 +186,7 @@ struct ZoneEditorView: View {
     private var previewScreen: CGRect { screen.area(thisScreen: thisScreenSize) }
 
     /// The settings in two narrow columns. Left: Name, Place, Layout and, for Main and around,
-    /// Cover and Size. Right: Start at and Direction (Main and around), Spacing and Keep in reach.
+    /// Main slots, Cover and Size. Right: Start at and Direction (Main and around), Spacing and Keep in reach.
     private var zoneForm: some View {
         let zone = zone
         return HStack(alignment: .top, spacing: 14) {
@@ -210,6 +207,15 @@ struct ZoneEditorView: View {
                     .labelsHidden()
                 }
                 if case .mainAndAround(let values) = zone.layout {
+                    FormRow("Main slots", note: "How many main windows sit side by side. Each gets its own windows around it.") {
+                        Picker("Main slots", selection: Binding(get: { values.mainSlots },
+                                                                set: { slots in edit { $0.setMainSlots(slots, for: zone.id) } })) {
+                            ForEach(Array(MainAndAround.mainSlotsRange), id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
                     FormRow("Cover", note: "How much the others cover the main ones") {
                         ShareSlider(value: values.overlap, range: MainAndAround.overlapRange) { value in
                             edit { $0.setCover(value, for: zone.id) }

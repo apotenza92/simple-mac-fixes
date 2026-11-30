@@ -22,13 +22,14 @@ final class OpenAppOrderTests: XCTestCase {
     // MARK: The three groups
 
     func testOpenAppsFollowThePlacedOnesInThePreviewsOrderAndTheRestComeByName() {
-        // The plan gives Zebra Around 1, Finder Around 2 and Claude Around 3 (T3 Code is the main window).
+        // The open windows take the first places front to back: Claude Around 1, Zebra Around 2 and
+        // Finder Around 3 (T3 Code is the main window).
         let open = [window(S.t3, "T3 Code"), window(S.claude, "Claude"), window(S.unknown, "Zebra"),
                     window(S.finder, "Finder")]
         let ranks = model.openRanks(in: "middle", windows: open, screen: screen)
         let columns = model.columns(in: "middle", installed: installed, openRanks: ranks)
         XCTAssertEqual(columns.main, ["com.t3tools.t3code", "com.microsoft.Word"], "T3 Code is placed; Word is not open")
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.anthropic.claudefordesktop",
+        XCTAssertEqual(columns.around, ["com.anthropic.claudefordesktop", "com.example.unknown", "com.apple.finder",
                                         "com.example.other"],
                        "open apps by Around 1, 2, 3, then the closed app")
         XCTAssertEqual(columns.placedMain, 1)
@@ -39,7 +40,7 @@ final class OpenAppOrderTests: XCTestCase {
         let open = [window(S.t3, "T3 Code"), window(S.finder, "Finder"), window(S.unknown, "Zebra"),
                     window(S.claude, "Claude")]
         let ranks = model.openRanks(in: "middle", windows: open, screen: screen)
-        let sample = LiveSample.make(setup: .standard, screen: screen, windows: open)
+        let sample = LiveSample.make(setup: .standard, screen: screen, windows: open, zone: "middle")
         let block = try XCTUnwrap(sample.blocks.first { $0.zone.id == "middle" })
         let byLabel = block.items.filter { $0.label.role == .around }.sorted { $0.label.number < $1.label.number }
             .compactMap { $0.bundleIdentifier }
@@ -79,8 +80,10 @@ final class OpenAppOrderTests: XCTestCase {
         let open = [window(S.t3, "T3 Code"), window(S.finder, "Finder"), window(S.claude, "Claude"),
                     window(S.finder, "Finder")]
         let ranks = model.openRanks(in: "middle", windows: open, screen: screen)
-        XCTAssertEqual(ranks["com.apple.finder"], 2)
-        XCTAssertEqual(ranks["com.anthropic.claudefordesktop"], 1)
+        // Front to back: Finder Around 1, Claude Around 2, Finder again Around 3.
+        XCTAssertEqual(ranks["com.apple.finder"], 1)
+        XCTAssertEqual(ranks["com.anthropic.claudefordesktop"], 2)
+        XCTAssertEqual(ranks.count, 3, "T3 Code, Finder and Claude; no placeholder")
     }
 
     func testAPlainListOrdersOpenAppsAfterThePlacedOnes() {

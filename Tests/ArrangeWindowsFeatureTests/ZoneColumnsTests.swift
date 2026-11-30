@@ -290,8 +290,9 @@ final class ZoneColumnsTests: XCTestCase {
 
     // MARK: The planner uses the list order
 
-    private func plan(_ list: [ZoneApp], windows: [AppInfo], area: CGRect, depths: [Int]? = nil) -> [Int: CGRect] {
-        var setup = ArrangeSetup.standard
+    private func plan(_ list: [ZoneApp], windows: [AppInfo], area: CGRect, depths: [Int]? = nil,
+                      mainSlots: Int = 1) -> [Int: CGRect] {
+        var setup = S.mainSlots(mainSlots)
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].apps = list
         let scenario = Scenario(name: "columns", area: area, gap: 8, windows: S.windows(windows, in: area, depths: depths))
@@ -357,7 +358,7 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertTrue(frames[1]!.midX > hull.midX && frames[1]!.midY > hull.midY)
     }
 
-    /// On an ultrawide with two main apps the two middles take the around apps in turn, in the
+    /// With two main slots and two main apps the two middles take the around apps in turn, in the
     /// list's order: the first and the third go with the right main window, the second and the
     /// fourth with the left one, whatever the windows' own order.
     func testTwoMiddlesShareTheAroundAppsInTheListOrder() {
@@ -365,7 +366,7 @@ final class ZoneColumnsTests: XCTestCase {
         for depths in [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [2, 5, 0, 3, 1, 4]] {
             let list = [entry(S.t3, .main), entry(S.butter, .main),
                         entry(c, .around), entry(a, .around), entry(d, .around), entry(b, .around)]
-            let frames = plan(list, windows: windows, area: S.ultrawide, depths: depths)
+            let frames = plan(list, windows: windows, area: S.ultrawide, depths: depths, mainSlots: 2)
             let middle = S.ultrawide.midX
             XCTAssertGreaterThan(frames[0]!.midX, middle, "T3 Code, listed first, is the right main window")
             XCTAssertLessThan(frames[1]!.midX, middle)

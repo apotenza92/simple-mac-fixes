@@ -15,8 +15,8 @@ public struct PlanApp: Sendable, Equatable {
     public var least: CGSize?
     /// A main app (engine word: hull): its windows stack in the middle of a Main and around zone.
     public var isHull: Bool
-    /// Its place in its zone's list when it is a listed main app. On an ultrawide with two hulls
-    /// or more, the lowest goes to the right middle (T3 Code in the standard zones).
+    /// Its place in its zone's list when it is a listed main app. With several main slots and a
+    /// hull for each, the lowest is hull 1 (T3 Code in the standard zones).
     public var mainRank: Int?
 
     public init(zone: Zone.ID, size: CGSize, rank: Int? = nil, neverHull: Bool = false,
@@ -131,7 +131,7 @@ public enum ArrangePlanner {
         var role: Plan.Role = .place
         /// See `Plan.Target.order`. A main window's is counted in its own middle until the plan is done.
         var order = 0
-        /// The middle that the window is in (a Main and around zone on an ultrawide has two).
+        /// The middle that the window is in (a Main and around zone has one for each main slot).
         var middle = 0
     }
 
@@ -160,11 +160,8 @@ public enum ArrangePlanner {
             let room = zone.room.rect(in: area)
             let free: [CGRect]
             if case .mainAndAround(let values) = zone.layout {
-                // Only a whole-screen zone splits in two on an ultrawide.
-                let split = zone.room == .wholeScreen && WindowLayout.hasTwoMiddles(area)
                 let result = planMainAndAround(group, zone: index, anchor: zone.anchor, values: values,
-                                               step: zone.spacing.step, split: split, room: room,
-                                               gap: gap, screen: screen)
+                                               step: zone.spacing.step, room: room, gap: gap, screen: screen)
                 placed += result.placed
                 free = result.free
                 raiseOrder[index] = result.raise
@@ -234,9 +231,10 @@ public enum ArrangePlanner {
     }
 
     /// Main and around: the hulls (main windows) stacked in the centre and the other windows
-    /// round them. On an ultrawide, a whole-screen zone gets two middles (`split`).
+    /// round them. The zone has one middle for each main slot (`MainAndAround.mainSlots`), side by
+    /// side, each with its own star.
     private static func planMainAndAround(_ entries: [PlanEntry], zone: Int, anchor: ZoneAnchor,
-                                          values: MainAndAround, step: CGSize, split: Bool, room: CGRect,
+                                          values: MainAndAround, step: CGSize, room: CGRect,
                                           gap: CGFloat, screen: CGSize)
         -> (placed: [Placed], free: [CGRect], raise: [PlanEntry]) {
         let overlap = CGFloat(values.overlap)
@@ -246,41 +244,54 @@ public enum ArrangePlanner {
         var targets: [Placed] = []
         var free: [CGRect] = []
         var raise: [PlanEntry] = []
-        // An ultrawide has room for two middles (the user's idea), each with its own star.
-        // With two hulls or more, hull 1 goes to the right middle (the user's choice), so
-        // both show in full: the first listed main app's window in front (T3 Code), else the hull
-        // in front. The other hulls stack in the left middle. The other apps go to the two
-        // middles in turn, hull 1 first.
-        // With one hull, the hull is on the left and the other apps on the right.
+        // Each main slot is a middle with its own star (the user's idea for an ultrawide, now a
+        // setting for every screen). The middles in use: one for each hull, and one more for the
+        // other apps when there are fewer hulls than slots, never more than the slots.
+        // With a hull for every middle, hull 1 goes to the first middle of `middleOrder` (with
+        // two, the right one: the user's choice), so it shows in full: the first listed main app's
+        // window in front (T3 Code), else the hull in front. Hull 2 goes to the next middle of that
+        // order, and so on; the last middle of the order takes the hulls that are left. The other
+        // apps go to the middles in turn in that order, hull 1's first.
+        // With fewer hulls than slots, each hull takes a middle from the left, and the other
+        // apps share one more middle on the right, with the window in front as its main window.
         let front = { (a: Int, b: Int) in entries[a].depth < entries[b].depth }
         let hullApps = entries.indices.filter { entries[$0].app.isHull }.sorted(by: front)
         // The list's order first (the first listed app is the first around window), then the order
-        // front to back: two middles share the around apps in turn in that order.
+        // front to back: the middles share the around apps in turn in that order.
         let otherApps = entries.indices.filter { !entries[$0].app.isHull }.sorted {
             let a = entries[$0].app.rank ?? .max, b = entries[$1].app.rank ?? .max
             return a != b ? a < b : front($0, $1)
         }
+        let slots = min(max(values.mainSlots, MainAndAround.mainSlotsRange.lowerBound),
+                        MainAndAround.mainSlotsRange.upperBound)
+        let used = min(slots, max(1, hullApps.count + (otherApps.isEmpty ? 0 : 1)))
+        // The hulls by the list's order, then front to back: hull 1 first.
+        let ranked = hullApps.enumerated().sorted {
+            ($0.element.mainRankKey(entries), $0.offset) < ($1.element.mainRankKey(entries), $1.offset)
+        }.map(\.element)
+        let alternates = used >= 2 && hullApps.count >= used
+        let middleOrder = WindowLayout.middleOrder(count: used)
         let middles: [(group: [Int], area: CGRect)]
-        if split, hullApps.count >= 2 {
-            // `min` keeps the first of equal ones, so the hull in front among the first listed.
-            let rightHull = hullApps.filter { entries[$0].app.mainRank != nil }
-                .min { entries[$0].app.mainRank! < entries[$1].app.mainRank! } ?? hullApps[0]
-            var left = hullApps.filter { $0 != rightHull }, right = [rightHull]
-            var toLeft = false
-            for index in otherApps {
-                if toLeft { left.append(index) } else { right.append(index) }
-                toLeft.toggle()
-            }
-            middles = [(left, WindowLayout.middleArea(0, of: room)),
-                       (right, WindowLayout.middleArea(1, of: room))]
-        } else if split, !hullApps.isEmpty, !otherApps.isEmpty {
-            middles = [(hullApps, WindowLayout.middleArea(0, of: room)),
-                       (otherApps, WindowLayout.middleArea(1, of: room))]
-        } else {
+        if used == 1 {
             middles = [(Array(entries.indices), room)]
+        } else if alternates {
+            var groups = Array(repeating: [Int](), count: used)
+            for (position, middle) in middleOrder.enumerated() where position < used - 1 {
+                groups[middle] = [ranked[position]]
+            }
+            let taken = Set(ranked.prefix(used - 1))
+            groups[middleOrder[used - 1]] = hullApps.filter { !taken.contains($0) }
+            for (turn, index) in otherApps.enumerated() {
+                groups[middleOrder[turn % used]].append(index)
+            }
+            middles = groups.enumerated().map { ($1, WindowLayout.middleArea($0, of: room, count: used)) }
+        } else {
+            // Fewer hulls than middles: `used` is one more than the hulls.
+            let groups = ranked.map { [$0] } + [otherApps]
+            middles = groups.enumerated().map { ($1, WindowLayout.middleArea($0, of: room, count: used)) }
         }
-        // Two hulls side by side (an ultrawide) line up at the top (the user's choice).
-        // When a star cannot move that far, the right hull is the higher one.
+        // Hulls side by side line up at the top (the user's choice), as far as the screen lets
+        // them. When a star cannot move that far, the first (left) hull is moved down to it.
         var firstHull: (top: CGFloat, targets: Range<Int>, bounds: CGRect)?
         for (middle, (group, middleArea)) in middles.enumerated() {
             // The main apps (T3 Code, Butter Paper, Word…) are hulls, stacked from top to
@@ -296,11 +307,19 @@ public enum ArrangePlanner {
             let satellite = others.map { sizes[$0] }.reduce(CGSize.zero) {
                 CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
             }
-            let hullSize = hulls.isEmpty
+            var hullSize = hulls.isEmpty
                 ? CGSize(width: satellite.width / aroundShare, height: satellite.height / aroundShare)
                 : hulls.map { sizes[$0] }.reduce(CGSize.zero) {
                     CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
                 }
+            // Three middles are 30% of the room apart: a main window no wider than that, in its own
+            // shape, so the three main windows sit side by side and none hides another.
+            if middles.count >= 3 {
+                let widest = room.width * WindowLayout.threeMiddlesSpacing - gap
+                if hullSize.width > widest {
+                    hullSize = CGSize(width: widest, height: (hullSize.height * widest / hullSize.width).rounded())
+                }
+            }
             // The star keeps room only for the places that windows fill (room for empty
             // places made the whole star smaller).
             let cycle = WindowLayout.places(hulls: hulls.count, start: values.start, direction: values.direction)
@@ -310,7 +329,7 @@ public enum ArrangePlanner {
                                          aroundShare: aroundShare, step: step)
             star = moved(star, towards: anchor, in: middleArea.insetBy(dx: gap, dy: gap))
             let bounds = star.satellites.map(\.frame).reduce(star.hull) { $0.union($1) }
-            if middle == 1, let first = firstHull, !hulls.isEmpty, group.contains(where: { entries[$0].app.isHull }) {
+            if middle >= 1, let first = firstHull, !hulls.isEmpty, group.contains(where: { entries[$0].app.isHull }) {
                 // Move this star up or down to the first hull's top, as far as the screen lets it.
                 let wanted = first.top - star.hull.minY
                 let dy = min(max(wanted, inner.minY - bounds.minY), inner.maxY - bounds.maxY)
@@ -323,6 +342,7 @@ public enum ArrangePlanner {
                     for i in first.targets {
                         targets[i].frame = targets[i].frame.offsetBy(dx: 0, dy: max(0, down))
                     }
+                    firstHull = (first.top + max(0, down), first.targets, first.bounds.offsetBy(dx: 0, dy: max(0, down)))
                 }
             }
             let targetsStart = targets.count
@@ -351,9 +371,9 @@ public enum ArrangePlanner {
             for (position, index) in others.enumerated() {
                 guard let slotIndex = slotFor[position] else { continue }
                 let slot = star.satellites[slotIndex]
-                // Two middles share the other windows in turn, the right one first (hull 1's).
-                let alternates = split && hullApps.count >= 2
-                let number = alternates ? slotIndex * 2 + (middle == 1 ? 0 : 1) : slotIndex
+                // The middles share the other windows in turn, hull 1's first (`middleOrder`).
+                let turn = middleOrder.firstIndex(of: middle) ?? 0
+                let number = alternates ? slotIndex * used + turn : slotIndex
                 targets.append(Placed(id: entries[index].id,
                                       frame: grown(slot, to: [entries[index].app.least, entries[index].keptSize],
                                                    in: inner),
@@ -366,11 +386,10 @@ public enum ArrangePlanner {
             // The order front to back of the hulls stays as it was, in front of the others.
             raise += others.map { entries[$0] } + backFirst.map { entries[$0] }
         }
-        // Main windows are counted across the middles: the right middle's first when there are two
-        // hulls or more (hull 1 is there), else in the middles' order.
-        let middleOrder = split && hullApps.count >= 2 ? Array(middles.indices.reversed()) : Array(middles.indices)
+        // Main windows are counted across the middles: in `middleOrder` when every middle has a
+        // hull (hull 1's middle first), else from the left.
         var offset = 0
-        for middle in middleOrder {
+        for middle in alternates ? middleOrder : Array(middles.indices) {
             let mains = targets.indices.filter { targets[$0].role == .main && targets[$0].middle == middle }
             for index in mains { targets[index].order += offset }
             offset += mains.count
@@ -422,4 +441,9 @@ public enum ArrangePlanner {
                            width: size.width, height: size.height)
         return WindowLayout.keep(frame, in: area)
     }
+}
+
+private extension Int {
+    /// The hull's place in its zone's list of main apps, or after every listed one.
+    func mainRankKey(_ entries: [PlanEntry]) -> Int { entries[self].app.mainRank ?? .max }
 }
