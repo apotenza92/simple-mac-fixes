@@ -238,12 +238,14 @@ struct ZoneEditorView: View {
 
     private var previewScreen: CGRect { screen.area(thisScreen: thisScreenSize) }
 
-    /// The settings in two narrow columns. Left: Name, Place, Layout and, for Main and around,
-    /// Main slots, Cover and Size. Right: Start at and Direction (Main and around), Spacing and Keep in reach.
+    /// The settings in groups with headings, so it is clear what applies to what. Left: Zone (Name,
+    /// Place, Layout, Spacing, Keep in reach). Right, for Main and around only: Main windows (Main
+    /// slots) above Around windows (Start at, Direction, Cover, Size). Spacing, Cover and Size are
+    /// sliders that snap to named steps, so no setting shows a percentage.
     private var zoneForm: some View {
         let zone = zone
-        return HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        return HStack(alignment: .top, spacing: 16) {
+            FormGroup("Zone") {
                 FormRow("Name") {
                     NameField(name: zone.name, zoneID: zone.id) { id, name in edit { $0.rename(id: id, to: name) } }
                 }
@@ -259,58 +261,57 @@ struct ZoneEditorView: View {
                     }
                     .labelsHidden()
                 }
-                if case .mainAndAround(let values) = zone.layout {
-                    FormRow("Main slots", note: "How many main windows sit side by side. Each gets its own windows around it.") {
-                        Picker("Main slots", selection: Binding(get: { values.mainSlots },
-                                                                set: { slots in edit { $0.setMainSlots(slots, for: zone.id) } })) {
-                            ForEach(Array(MainAndAround.mainSlotsRange), id: \.self) { Text("\($0)").tag($0) }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                    }
-                    FormRow("Cover", note: "How much the others cover the main ones") {
-                        ShareSlider(value: values.overlap, range: MainAndAround.overlapRange) { value in
-                            edit { $0.setCover(value, for: zone.id) }
-                        }
-                    }
-                    FormRow("Size", note: "How large the others can be") {
-                        ShareSlider(value: values.aroundShare, range: MainAndAround.aroundShareRange) { value in
-                            edit { $0.setSize(value, for: zone.id) }
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            VStack(alignment: .leading, spacing: 8) {
-                if case .mainAndAround(let values) = zone.layout {
-                    FormRow("Start at", alignment: .top,
-                            note: "Where the first of the other windows goes, and which way the rest follow.") {
-                        StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
-                    }
-                    FormRow("Direction") {
-                        Picker("Direction", selection: Binding(get: { values.direction },
-                                                               set: { direction in edit { $0.setDirection(direction, for: zone.id) } })) {
-                            ForEach(AroundDirection.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden()
-                    }
-                }
                 FormRow("Spacing") {
-                    Picker("Spacing", selection: Binding(get: { zone.spacing },
-                                                         set: { spacing in edit { $0.setSpacing(spacing, for: zone.id) } })) {
-                        ForEach(ZoneSpacing.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden()
+                    let cases = ZoneSpacing.allCases
+                    StepSlider(label: "Spacing", count: cases.count,
+                               index: cases.firstIndex(of: zone.spacing) ?? 1,
+                               title: { cases[$0].title }) { index in edit { $0.setSpacing(cases[index], for: zone.id) } }
                 }
-                FormRow("Keep in reach",
-                        note: "A part always shows, also when other zones are in front.") {
+                FormRow("Keep in reach", note: "A part always shows, also when other zones are in front.") {
                     Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
                                                           set: { keeps in edit { $0.setKeepsInReach(keeps, for: zone.id) } }))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 14) {
+                if case .mainAndAround(let values) = zone.layout {
+                    FormGroup("Main windows") {
+                        FormRow("Main slots", note: "How many sit side by side. Each has its own windows around it.") {
+                            Picker("Main slots", selection: Binding(get: { values.mainSlots },
+                                                                    set: { slots in edit { $0.setMainSlots(slots, for: zone.id) } })) {
+                                ForEach(Array(MainAndAround.mainSlotsRange), id: \.self) { Text("\($0)").tag($0) }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                        }
+                    }
+                    FormGroup("Around windows") {
+                        FormRow("Start at", alignment: .top, note: "Where the first goes. The rest follow in the direction.") {
+                            StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
+                        }
+                        FormRow("Direction") {
+                            Picker("Direction", selection: Binding(get: { values.direction },
+                                                                   set: { direction in edit { $0.setDirection(direction, for: zone.id) } })) {
+                                ForEach(AroundDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden()
+                        }
+                        FormRow("Cover", note: "How much of each lies over the main windows.") {
+                            NamedStepSlider(label: "Cover", steps: .cover, value: values.overlap) { value in
+                                edit { $0.setCover(value, for: zone.id) }
+                            }
+                        }
+                        FormRow("Size", note: "How large each can be, next to the main windows.") {
+                            NamedStepSlider(label: "Size", steps: .aroundSize, value: values.aroundShare) { value in
+                                edit { $0.setSize(value, for: zone.id) }
+                            }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -744,20 +745,64 @@ private struct FormRow<Content: View>: View {
     }
 }
 
-/// A slider for a share, with its value as a percentage.
-private struct ShareSlider: View {
+/// A group of form rows under a heading, in the style of the other headings of the window.
+private struct FormGroup<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content
+        }
+    }
+}
+
+/// A slider that snaps to named steps, with the name of the current step beside it in place of a
+/// number. It works on the number of the step: the caller turns that into the stored value.
+private struct StepSlider: View {
+    static var nameWidth: CGFloat { 72 }
+    let label: String
+    let count: Int
+    let index: Int
+    let title: (Int) -> String
+    let choose: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Slider(value: Binding(get: { Double(index) },
+                                  set: { value in
+                                      let step = min(max(Int(value.rounded()), 0), count - 1)
+                                      if step != index { choose(step) }
+                                  }),
+                   in: 0...Double(count - 1), step: 1)
+                .labelsHidden()
+                .accessibilityLabel(label)
+                .accessibilityValue(title(index))
+            Text(title(index))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: Self.nameWidth, alignment: .leading)
+        }
+    }
+}
+
+/// A `StepSlider` for a stored `Double`: a value between two steps shows as the nearest step, and
+/// a move stores the value of the new step (`NamedSteps`).
+private struct NamedStepSlider: View {
+    let label: String
+    let steps: NamedSteps
     let value: Double
-    let range: ClosedRange<Double>
     let change: (Double) -> Void
 
     var body: some View {
-        HStack {
-            Slider(value: Binding(get: { value }, set: change), in: range)
-            Text("\(Int((value * 100).rounded())) %")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .trailing)
-        }
+        StepSlider(label: label, count: steps.steps.count, index: steps.nearestIndex(to: value),
+                   title: { steps.steps[$0].name }) { change(steps.steps[$0].value) }
     }
 }
 
