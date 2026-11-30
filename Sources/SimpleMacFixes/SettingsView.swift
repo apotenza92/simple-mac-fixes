@@ -195,7 +195,7 @@ struct SettingsView: View {
                 RegionRow(region: region, features: features)
             }
             HStack {
-                Button("Arrange Now") { features.arrangeWindows() }
+                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
                 Spacer()
                 Button("Copy Link") {
                     NSPasteboard.general.clearContents()

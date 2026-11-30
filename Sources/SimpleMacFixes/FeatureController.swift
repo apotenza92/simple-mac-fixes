@@ -87,8 +87,9 @@ final class FeatureController: ObservableObject {
 
     /// Reads the app folders again, off the main thread.
     func refreshInstalledApps() {
+        let chosen = Array(appRegions.chosen.keys)
         DispatchQueue.global(qos: .userInitiated).async {
-            let apps = InstalledApp.scan()
+            let apps = InstalledApp.scan(including: chosen)
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.installedApps = apps }
             }
@@ -97,9 +98,9 @@ final class FeatureController: ObservableObject {
 
     /// Puts every window on the main screen in its app's region. On demand only: from
     /// the arrange link or the button in Settings.
-    func arrangeWindows() {
+    func arrangeWindows(fromSettings: Bool = false) {
         // The same space from the screen edges as a maximized window, at the user's request.
-        windowArranger.arrange(regions: appRegions, gap: CGFloat(maximizeGap.rawValue))
+        windowArranger.arrange(regions: appRegions, gap: CGFloat(maximizeGap.rawValue), fromThisApp: fromSettings)
     }
 
     /// Maximizes every window on every screen, each to its own screen, as the green button

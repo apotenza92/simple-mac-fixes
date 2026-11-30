@@ -10,7 +10,7 @@ public final class WindowArranger: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SimpleMacFixes.ArrangeWindows", qos: .userInitiated)
 
     /// The last app other than this one that came to the front. A link to this app can bring
-    /// this app forward before the arrange starts; the app in use is then this one.
+    /// this app forward before the arrange starts. The app in use is then this one.
     private var lastOtherApp: NSRunningApplication?
     private var activationObserver: NSObjectProtocol?
 
@@ -39,10 +39,11 @@ public final class WindowArranger: @unchecked Sendable {
             .compactMap { Bundle(url: $0)?.bundleIdentifier })
     }
 
-    /// The windows that arranging would move: ordinary windows on this space of every app that
+    /// The windows that an arrange moves: ordinary windows on this space of every app that
     /// shows in the Dock and is not hidden, on every screen (the user's request: each screen by
     /// itself). For Maximize All, which fills each window's own screen.
-    /// Call it on the main thread; it reads the windows off it and answers there.
+    /// Call it on the main thread. It reads the windows on a background queue, and `done` runs
+    /// on that queue (Maximize All must run off the main thread).
     @MainActor
     public func windowsOnScreens(_ done: @escaping @Sendable ([AXUIElement]) -> Void) {
         guard AXIsProcessTrusted(), let main = NSScreen.screens.first else { return done([]) }
@@ -67,8 +68,9 @@ public final class WindowArranger: @unchecked Sendable {
     /// screen by itself (the user's request): each screen has its own corners and middle, and
     /// window sizes from its own size. Windows that are minimized or in full screen stay as they are.
     /// `gap` is the space between the windows and the edges of the screen, in points.
+    /// `fromThisApp`: asked from this app's own window (Settings), which then stays in front.
     @MainActor
-    public func arrange(regions: AppRegions, gap: CGFloat) {
+    public func arrange(regions: AppRegions, gap: CGFloat, fromThisApp: Bool = false) {
         let startedAt = Date()
         guard AXIsProcessTrusted(), let main = NSScreen.screens.first else { return }
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -99,9 +101,10 @@ public final class WindowArranger: @unchecked Sendable {
                 atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
         }.map(\.processIdentifier))
         // Opened from a link, this app can be in front for a moment: the app in use is then the
-        // last other app in front.
-        let front = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == ownPID ? nil : $0 }
-            ?? lastOtherApp
+        // last other app in front. Asked from Settings, Settings is the window in use.
+        let front = fromThisApp ? NSRunningApplication.current
+            : NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == ownPID ? nil : $0 }
+                ?? lastOtherApp
         // A newer arrange stops the last one's fix-ups (`followUp`) at once.
         let run = Self.generation.next()
         queue.async {
@@ -196,7 +199,7 @@ public final class WindowArranger: @unchecked Sendable {
         let now = Date()
         let known = Self.knownSizes(since: now.addingTimeInterval(-300))
         for entry in all {
-            kept[ObjectIdentifier(entry.window.element)] = known[keptKey(entry)] ?? entry.size
+            kept[ObjectIdentifier(entry.window.element)] = keptKey(entry).flatMap { known[$0] } ?? entry.size
         }
 
         for (region, entries) in byRegion {
@@ -307,7 +310,7 @@ public final class WindowArranger: @unchecked Sendable {
                         guard let slotIndex = slotFor[position] else { continue }
                         let slot = star.satellites[slotIndex]
                         targets.append((entries[index].window.element,
-                                        grown(slot, to: [entries[index].least, known[keptKey(entries[index])]],
+                                        grown(slot, to: [entries[index].least, keptKey(entries[index]).flatMap { known[$0] }],
                                               in: area.insetBy(dx: gap, dy: gap)),
                                         slot.freeCorner, region))
                     }
@@ -350,8 +353,8 @@ public final class WindowArranger: @unchecked Sendable {
              frame: target.region.isPriority ? target.frame : WindowLayout.trim(target.frame, avoiding: protected),
              corner: target.corner)
         }
-        // A window already in place is left alone; the windows of different apps are placed at
-        // the same time, since each app answers on its own.
+        // A window already in place stays as it is. The windows of different apps are placed at
+        // the same time, because each app answers on its own.
         perApp(plans, pid: \.pid) { plan in
             if frame(of: plan.element).map({ close($0, plan.frame) }) != true { place(plan.element, at: plan.frame) }
         }
@@ -366,7 +369,7 @@ public final class WindowArranger: @unchecked Sendable {
             raisedAny = true
             for window in windows {
                 AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
-                // Electron apps raise a little later; sent at once, Signal ended in front of the
+                // Electron apps raise a little later. Sent at once, Signal ended in front of the
                 // chat apps ranked before it on the user's Mac.
                 Thread.sleep(forTimeInterval: electron.contains(window.pid) ? 0.06 : 0.01)
             }
@@ -384,7 +387,7 @@ public final class WindowArranger: @unchecked Sendable {
     /// The screens are arranged at the same time, so the sizes are read and written under a lock.
     private static let keptLock = NSLock()
 
-    /// The sizes learnt since `date`; older ones are forgotten.
+    /// The sizes learnt since `date`. Older sizes are removed.
     private static func knownSizes(since date: Date) -> [String: CGSize] {
         keptLock.lock()
         defer { keptLock.unlock() }
@@ -399,9 +402,10 @@ public final class WindowArranger: @unchecked Sendable {
     }
     private static let generation = Generation()
 
-    private static func keptKey(_ entry: Entry) -> String {
+    /// None for a window with no window number: sizes learnt for one such window went to others.
+    private static func keptKey(_ entry: Entry) -> String? {
         var number: CGWindowID = 0
-        _ = _AXUIElementGetWindow(entry.window.element, &number)
+        guard _AXUIElementGetWindow(entry.window.element, &number) == .success, number != 0 else { return nil }
         return "\(number):\(Int(entry.size.width))x\(Int(entry.size.height))"
     }
 
@@ -445,11 +449,11 @@ public final class WindowArranger: @unchecked Sendable {
                     // A window larger than asked can stick out of the screen (WhatsApp did on the
                     // user's laptop): it moves back onto it at once.
                     pullIn(plan.element, from: now, into: area)
-                    if grew.width || grew.height {
+                    if grew.width || grew.height, let key = keptKey(asked.entry) {
                         let base = asked.entry.size
                         remember(CGSize(width: grew.width ? max(now.width, base.width) : base.width,
                                         height: grew.height ? max(now.height, base.height) : base.height),
-                                 for: keptKey(asked.entry))
+                                 for: key)
                         learnt = true
                     }
                     return false
@@ -519,7 +523,7 @@ public final class WindowArranger: @unchecked Sendable {
 
     /// Moves with no animation, as fast as possible (the user's request). An app with the
     /// enhanced interface on (turned on by VoiceOver and some window tools) animates each
-    /// change of a window's frame; it is turned off for the move and put back after.
+    /// change of a window's frame. It is off for the move and on again after it.
     static func withoutAnimation(pid: pid_t, _ work: () -> Void) {
         let app = AXUIElementCreateApplication(pid)
         let key = "AXEnhancedUserInterface" as CFString

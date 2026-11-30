@@ -110,12 +110,12 @@ extension WindowLayout {
         var all: [CGRect] { [hull] + satellites }
     }
 
-    /// A screen narrower than this is loose (a laptop): windows may hide one another there.
+    /// A screen narrower than this is loose (a laptop): there, windows can hide one another.
     static let looseWidth: CGFloat = 1920
 
     private static func build(hull: CGSize, satellite: CGSize, count: Int, scale: CGFloat,
                               cycle: [StarPlace], keepHull: Bool) -> Built {
-        // On a laptop the hull keeps its size (the user's request: T3 Code bigger); only the
+        // On a laptop the hull keeps its size (the user's request: T3 Code bigger). Only the
         // windows round it get smaller, then are pulled onto the screen and can be hidden. On a
         // larger screen the whole star gets smaller, so every window keeps a part in view.
         let hullScale = keepHull ? 1 : scale
@@ -164,7 +164,7 @@ extension WindowLayout {
     public static func stack(count: Int, in block: CGRect) -> [Slot] {
         guard count > 0 else { return [] }
         let steps = CGFloat(count - 1)
-        // The star may have made the block smaller to fit; the steps stay, the hulls shrink.
+        // The star can make the block smaller to fit. The steps stay, and the hulls get smaller.
         let size = CGSize(width: block.width, height: max(1, block.height - steps * step.height))
         return (0..<count).map { k in
             let frame = CGRect(x: block.minX,

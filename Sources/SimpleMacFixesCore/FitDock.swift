@@ -27,13 +27,15 @@ public final class FitDockFeature {
     public func start() -> Bool {
         guard observer == nil, Dock.available else { return false }
         if defaults.dictionary(forKey: Self.savedKey) == nil,
-           let autoHide = Dock.autoHide(), let size = Dock.tileSize() {
-            defaults.set(["autohide": autoHide, "tilesize": Double(size)], forKey: Self.savedKey)
+           let size = Dock.tileSize() {
+            defaults.set(["tilesize": Double(size)], forKey: Self.savedKey)
         }
-        // An earlier version hid the Dock on a laptop: the person's own setting comes back.
-        if let autoHide = defaults.dictionary(forKey: Self.savedKey)?["autohide"] as? Bool,
-           Dock.autoHide() != autoHide {
-            Dock.setAutoHide(autoHide)
+        // An earlier version hid the Dock on a laptop and saved the person's auto-hide setting:
+        // it comes back once, and is then theirs alone, never saved or put back again.
+        if var saved = defaults.dictionary(forKey: Self.savedKey), let autoHide = saved["autohide"] as? Bool {
+            if Dock.autoHide() != autoHide { Dock.setAutoHide(autoHide) }
+            saved["autohide"] = nil
+            defaults.set(saved, forKey: Self.savedKey)
         }
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -51,11 +53,13 @@ public final class FitDockFeature {
         restore()
     }
 
-    /// Puts back the person's own Dock settings, if this changed them.
+    /// Puts back the person's own Dock size, if this changed it. A size the person set since
+    /// this last set one is theirs, and stays.
     public func restore() {
         guard let saved = defaults.dictionary(forKey: Self.savedKey) else { return }
-        if let autoHide = saved["autohide"] as? Bool { Dock.setAutoHide(autoHide) }
-        if let size = saved["tilesize"] as? Double { Dock.setTileSize(CGFloat(size)) }
+        let changedByPerson = lastSet.flatMap { set in Dock.tileSize().map { abs($0 - set) > 0.5 } } ?? false
+        if !changedByPerson, let size = saved["tilesize"] as? Double { Dock.setTileSize(CGFloat(size)) }
+        if let autoHide = saved["autohide"] as? Bool, Dock.autoHide() != autoHide { Dock.setAutoHide(autoHide) }
         defaults.removeObject(forKey: Self.savedKey)
     }
 

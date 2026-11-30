@@ -68,11 +68,19 @@ public final class GreenButtonMaximizeFeature {
     public func maximizeAll(_ windows: [AXUIElement]) {
         let contexts = windows.compactMap { accessibility.context(forWindow: $0) }
             .filter { !$0.isFullScreen && $0.isResizable && !maximizeStrategy.isCurrentlyManagedMaximized($0) }
+        // Made here, on one thread: lazy properties are not safe to make from several threads,
+        // and with the green-button fix off nothing made them before.
+        let engine = actionEngine
+        let strategy = maximizeStrategy
         // With no animation, as fast as possible (the user's request).
-        maximizeStrategy.animationsOff = true
-        defer { maximizeStrategy.animationsOff = false }
-        DispatchQueue.concurrentPerform(iterations: contexts.count) { index in
-            _ = actionEngine.perform(mode: .maximize, context: contexts[index])
+        strategy.animationsOff = true
+        defer { strategy.animationsOff = false }
+        // The apps at the same time, and the windows of one app one after another: each move
+        // turns its app's enhanced interface off and on again, and two moves of one app at the
+        // same time turned it on again while the other window still moved.
+        let groups = Array(Dictionary(grouping: contexts, by: \.pid).values)
+        DispatchQueue.concurrentPerform(iterations: groups.count) { index in
+            for context in groups[index] { _ = engine.perform(mode: .maximize, context: context) }
         }
     }
 

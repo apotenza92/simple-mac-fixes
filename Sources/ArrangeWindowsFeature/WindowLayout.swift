@@ -111,7 +111,7 @@ public enum WindowLayout {
     /// width, so a laptop's windows, a larger share of a smaller screen, are wider in shape and
     /// so shorter.
     /// The width the shape bands count against: an ultrawide counts as the user's 2560 screen
-    /// (its extra width is room, not larger shapes; 800-wide chat windows came out square on
+    /// (its extra width is room, not larger shapes: 800-wide chat windows came out square on
     /// 3440 × 1440). The usable areas' own ratio, 2560 × 1336.
     public static func shapeWidth(of screen: CGSize) -> CGFloat {
         min(screen.width, screen.height * 2560 / 1336)

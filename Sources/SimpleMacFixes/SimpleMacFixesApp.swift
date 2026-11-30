@@ -47,9 +47,15 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A window of this app that the person uses (Settings), not the menu bar icon's own
+    /// window, which is always visible.
+    private var showsWindow: Bool {
+        NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+    }
+
     private func maximizeAllWindows() {
         guard let features else { return }
-        if NSApp.isActive, !NSApp.windows.contains(where: \.isVisible) { NSApp.hide(nil) }
+        if NSApp.isActive, !showsWindow { NSApp.hide(nil) }
         if AXIsProcessTrusted() { features.maximizeAllWindows() } else { settings?.show() }
     }
 
@@ -57,7 +63,7 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
         guard let features else { return }
         // Opening a link brings this app forward. Give the person back the app they
         // were in, unless Settings is open.
-        if NSApp.isActive, !NSApp.windows.contains(where: \.isVisible) { NSApp.hide(nil) }
+        if NSApp.isActive, !showsWindow { NSApp.hide(nil) }
         if AXIsProcessTrusted() {
             features.arrangeWindows()
         } else {

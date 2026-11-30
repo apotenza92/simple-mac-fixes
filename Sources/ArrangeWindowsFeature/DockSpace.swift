@@ -12,7 +12,7 @@ enum DockSpace {
         var area = CGRect(x: screen.minX, y: screen.minY + menuBarHeight,
                           width: screen.width, height: screen.height - menuBarHeight)
         guard !autoHides(), let dock = dockFrame(), dock.intersects(screen) else { return area }
-        // The Dock sits against one edge; keep clear of it there.
+        // The Dock is against one edge. Keep the windows clear of that edge.
         let toBottom = screen.maxY - dock.minY
         let toLeft = dock.maxX - screen.minX
         let toRight = screen.maxX - dock.minX
