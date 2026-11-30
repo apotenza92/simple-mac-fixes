@@ -228,7 +228,7 @@ struct ZoneEditorView: View {
                 FormRow("Place", alignment: .top) {
                     PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
                 }
-                FormRow("Layout", alignment: .top, note: "\(zone.layout.kind.title): \(zone.layout.kind.detail)") {
+                FormRow("Layout", alignment: .top, note: zone.layout.kind.detail) {
                     LayoutTiles(selected: zone.layout.kind, anchor: zone.anchor) { kind in
                         edit { $0.setLayout(kind, for: zone.id) }
                     }
@@ -352,8 +352,8 @@ struct ZoneEditorView: View {
                     .disabled(selectedApp == nil || !zone.apps.contains { $0.bundleIdentifier == selectedApp })
                 Spacer()
                 Text(zone.layout.kind == .mainAndAround
-                     ? "Drag an app to change its order or its column, or onto a zone to move it."
-                     : "Drag an app to change the order, or onto a zone to move it.")
+                     ? "Drag an app to change its order, to move it between Main and Around, or onto a zone to move it there."
+                     : "Drag an app to change its order, or onto a zone to move it there.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -890,17 +890,27 @@ private struct LayoutTiles: View {
     let choose: (ZoneLayoutKind) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: 6) {
             ForEach(ZoneLayoutKind.allCases.filter { $0.isAvailable(at: anchor) }, id: \.self) { kind in
                 Button { choose(kind) } label: {
-                    LayoutGlyph(kind: kind, isSelected: kind == selected)
-                        .frame(width: 42, height: 32)
-                        .padding(3)
-                        .background(RoundedRectangle(cornerRadius: 6)
-                            .fill(kind == selected ? Color.accentColor.opacity(0.18) : Color.clear))
-                        .overlay(RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(kind == selected ? Color.accentColor : Color.secondary.opacity(0.35),
-                                          lineWidth: kind == selected ? 2 : 1))
+                    VStack(spacing: 3) {
+                        LayoutGlyph(kind: kind, isSelected: kind == selected)
+                            .frame(width: 52, height: 38)
+                            .padding(4)
+                            .background(RoundedRectangle(cornerRadius: 6)
+                                .fill(kind == selected ? Color.accentColor.opacity(0.18) : Color.clear))
+                            .overlay(RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(kind == selected ? Color.accentColor : Color.secondary.opacity(0.35),
+                                              lineWidth: kind == selected ? 2 : 1))
+                        Text(kind.shortTitle)
+                            .font(.caption2)
+                            .foregroundStyle(kind == selected ? Color.primary : Color.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 60)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(kind.title)
@@ -935,12 +945,15 @@ private struct LayoutGlyph: View {
                     CGRect(x: 0.24, y: 0.25, width: 0.52, height: 0.5),
                     CGRect(x: 0.44, y: 0.46, width: 0.52, height: 0.5)]
         case .mainAndAround:
-            // Around windows on the corners, behind a large main window in the centre.
-            return [CGRect(x: 0.02, y: 0.04, width: 0.34, height: 0.34),
-                    CGRect(x: 0.64, y: 0.04, width: 0.34, height: 0.34),
-                    CGRect(x: 0.02, y: 0.62, width: 0.34, height: 0.34),
-                    CGRect(x: 0.64, y: 0.62, width: 0.34, height: 0.34),
-                    CGRect(x: 0.2, y: 0.18, width: 0.6, height: 0.64)]
+            // The full round of six around windows behind a main window in the centre: the two
+            // sides further out, then the four corners (the owner's request: "show full 7").
+            return [CGRect(x: 0.0, y: 0.35, width: 0.3, height: 0.3),
+                    CGRect(x: 0.7, y: 0.35, width: 0.3, height: 0.3),
+                    CGRect(x: 0.12, y: 0.04, width: 0.3, height: 0.3),
+                    CGRect(x: 0.58, y: 0.04, width: 0.3, height: 0.3),
+                    CGRect(x: 0.12, y: 0.66, width: 0.3, height: 0.3),
+                    CGRect(x: 0.58, y: 0.66, width: 0.3, height: 0.3),
+                    CGRect(x: 0.27, y: 0.2, width: 0.46, height: 0.6)]
         }
     }
 

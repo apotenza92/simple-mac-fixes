@@ -95,10 +95,20 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     }
 
     /// One line that says what the person will see.
+    /// The name under a layout's tile in the Zones window, short enough for a tile.
+    public var shortTitle: String {
+        switch self {
+        case .cornerSteps: "Corner steps"
+        case .diamond: "Diamond"
+        case .diagonal: "Diagonal"
+        case .mainAndAround: "Main + around"
+        }
+    }
+
     public var detail: String {
         switch self {
         case .cornerSteps: "Each window touches the corner. Each next one steps along both edges."
-        case .diamond: "Windows sit round a diamond, so a part of each shows."
+        case .diamond: "Each window sticks out on a different side: up, down, left or right."
         case .diagonal: "Each window sits a step down and to the right of the one before."
         case .mainAndAround: "Main apps stack in the centre. Others sit on their corners and sides."
         }
