@@ -4,10 +4,12 @@ import SwiftUI
 
 /// The Zones window: where the person adds, edits and deletes zones and lists apps in them.
 /// Opened from Edit Zones… in Settings only, made once and reused, like Settings. Changes save
-/// at once, so it has no OK or Cancel. It opens on the zone chosen last.
+/// at once, so it has no OK or Cancel. It opens on the page chosen last: All Apps or the last zone.
 @MainActor
 final class ZoneEditorWindowController {
     static let zoneKey = "zoneEditorZone"
+    /// True when All Apps was the page chosen last. The last zone stays under `zoneKey`.
+    static let allAppsKey = "zoneEditorShowsAllApps"
     static let defaultSize = CGSize(width: 1320, height: 850)
     static let leastSize = CGSize(width: 1120, height: 760)
 

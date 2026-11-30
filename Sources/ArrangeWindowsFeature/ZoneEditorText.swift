@@ -67,7 +67,7 @@ extension ZoneSpacing {
 }
 
 extension ZoneWindowSize {
-    /// The name in the size menu of an app's row. The app's own size is "Usual" (`usualTitle`).
+    /// The name in the size menu of an app's row.
     public var title: String {
         switch self {
         case .extraSmall: "Extra small"
@@ -75,13 +75,9 @@ extension ZoneWindowSize {
         case .medium: "Medium"
         case .large: "Large"
         case .extraLarge: "Extra large"
+        case .tall: "Tall"
         }
     }
-}
-
-extension ZoneWindowSize {
-    /// The menu entry for the app's own size.
-    public static let usualTitle = "Usual"
 }
 
 /// The choices in the Layout menu. A zone's `ZoneLayout` holds the values of Main and around,

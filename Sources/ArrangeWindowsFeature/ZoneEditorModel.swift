@@ -261,6 +261,30 @@ public struct ZoneEditorModel: Equatable, Sendable {
         editApp(bundleIdentifier, in: id) { $0.size = size }
     }
 
+    /// The size that the size menu of an app's row shows: never "the app's own", always a real
+    /// size. In order: the size the person chose for the app in this zone; else the size nearest
+    /// to the app's shape (`ZoneWindowSize.init(nearest:)`: chat Extra small, three panes and
+    /// player Medium, document Large, browser Extra large, tall list Tall); else, for an app with
+    /// no shape, the zone's size for other apps, which is the size that the app gets.
+    /// `info` is the installed app, when there is one.
+    public func shownSize(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> ZoneWindowSize {
+        let zone = setup.zone(id: id)
+        if let size = zone?.apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) })?.size { return size }
+        if let shape = AppProfiles.shape(for: info ?? Self.info(for: bundleIdentifier)) {
+            return ZoneWindowSize(nearest: shape)
+        }
+        return zone?.otherAppsSize ?? .medium
+    }
+
+    /// A choice in the size menu of an app's row. The size that the menu shows already
+    /// (`shownSize`) changes nothing, so an app that no list names is not listed for no reason.
+    /// Another size is saved as `setAppSize` saves it, and lists the app when it is not listed.
+    public mutating func chooseAppSize(_ size: ZoneWindowSize, for bundleIdentifier: String, in id: Zone.ID,
+                                       info: AppInfo?) {
+        guard size != shownSize(of: bundleIdentifier, in: id, info: info) else { return }
+        setAppSize(size, for: bundleIdentifier, in: id)
+    }
+
     /// Whether the app is listed in the zone now, listing it first when it is not and the change is
     /// not a return to the usual value. False when the zone is not there, or when there is nothing
     /// to change.
@@ -320,6 +344,53 @@ public struct ZoneEditorModel: Equatable, Sendable {
         }
         .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
         return ranked.map(\.app) + apps.filter { openRanks[$0.id.lowercased()] == nil }
+    }
+
+    // MARK: All Apps
+
+    /// The rows of the All Apps page: every installed app, opened most recently first
+    /// (`InstalledApp.byRecentUse`), then the listed apps that are not installed, in the order of
+    /// the zones and their lists.
+    public func allAppIdentifiers(installed: [InstalledApp]) -> [String] {
+        let apps = installed.sorted(by: InstalledApp.byRecentUse)
+        var seen = Set(apps.map { $0.id.lowercased() })
+        var missing: [String] = []
+        for zone in setup.zones {
+            for app in zone.apps where seen.insert(app.bundleIdentifier.lowercased()).inserted {
+                missing.append(app.bundleIdentifier)
+            }
+        }
+        return apps.map(\.id) + missing
+    }
+
+    /// The id of the zone that an app goes to now, listed or not. `info` is the installed app,
+    /// when there is one.
+    public func zoneID(of bundleIdentifier: String, info: AppInfo?) -> Zone.ID {
+        AppZones(setup: setup).zone(for: info ?? Self.info(for: bundleIdentifier))
+    }
+
+    /// A choice in the Zone menu of the All Apps page. The zone that the app goes to now changes
+    /// nothing, so an app that no list names is not listed for no reason. Another zone lists the
+    /// app at the end of its list and takes it out of any other list (`moveApp`).
+    public mutating func setZone(_ id: Zone.ID, for bundleIdentifier: String, info: AppInfo?) {
+        guard setup.zone(id: id) != nil, zoneID(of: bundleIdentifier, info: info) != id else { return }
+        moveApp(bundleIdentifier, to: id)
+    }
+
+    /// The zone that takes every other app: the apps that no list names and whose kind no other
+    /// zone takes ("Everything else goes to").
+    public var catchAllID: Zone.ID {
+        (setup.zones.first { $0.takes.contains(.other) } ?? setup.zones[setup.zones.count - 1]).id
+    }
+
+    /// Makes a zone the one that takes every other app: the `.other` kind moves to it from the
+    /// zone that had it. Exactly one zone takes `.other` after the change. The kinds of the other
+    /// zones and every list stay as they are.
+    public mutating func setCatchAll(_ id: Zone.ID) {
+        guard let target = setup.zones.firstIndex(where: { $0.id == id }), catchAllID != id else { return }
+        for index in setup.zones.indices { setup.zones[index].takes.remove(.other) }
+        setup.zones[target].takes.insert(.other)
+        commit()
     }
 
     // MARK: The list of apps
@@ -436,6 +507,11 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     // MARK: Helpers
+
+    /// What sorting knows of an app that is not installed: its identifier only.
+    static func info(for bundleIdentifier: String) -> AppInfo {
+        AppInfo(bundleIdentifier: bundleIdentifier, category: nil, isBrowser: false)
+    }
 
     /// Case does not matter in an identifier.
     private static func same(_ a: String, _ b: String) -> Bool {

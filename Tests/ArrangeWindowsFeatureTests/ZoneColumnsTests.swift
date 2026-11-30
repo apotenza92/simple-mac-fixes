@@ -201,7 +201,7 @@ final class ZoneColumnsTests: XCTestCase {
         var screens = S.screens.map(\.area.size) + [S.ultrawide.size, CGSize(width: 6016, height: 3200)]
         screens.append(AppProfiles.compactArea)
         for screen in screens {
-            let sizes = ZoneWindowSize.allCases.map { $0.rule.size(on: screen) }
+            let sizes = ZoneWindowSize.steps.map { $0.rule.size(on: screen) }
             for (small, large) in zip(sizes, sizes.dropFirst()) {
                 XCTAssertLessThanOrEqual(small.width, large.width, "\(screen)")
                 XCTAssertLessThanOrEqual(small.height, large.height, "\(screen)")
@@ -247,7 +247,7 @@ final class ZoneColumnsTests: XCTestCase {
     func testAnOldShapeBecomesTheNearestSize() throws {
         let cases: [(String, ZoneWindowSize?)] = [
             ("chat", .extraSmall), ("threePanes", .medium), ("player", .medium),
-            ("document", .large), ("browser", .extraLarge), ("tallList", nil), ("somethingNew", nil),
+            ("document", .large), ("browser", .extraLarge), ("tallList", .tall), ("somethingNew", nil),
         ]
         for (shape, size) in cases {
             let json = #"{"bundleIdentifier":"com.example.app","role":"around","shape":"\#(shape)"}"#

@@ -161,8 +161,9 @@ public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
 ///   fixed size in `size`, the user's Raycast sizes;
 /// - the size the person chooses for one app (`ZoneApp.size`): a template, `rule`, a share of each
 ///   screen.
+/// The last, Tall, is the tall list's shape (Reminders, to-do apps), not a step of the other five.
 public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
-    case extraSmall, small, medium, large, extraLarge
+    case extraSmall, small, medium, large, extraLarge, tall
 
     public var size: CGSize {
         switch self {
@@ -171,6 +172,7 @@ public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
         case .medium: CGSize(width: 1152, height: 768)
         case .large: CGSize(width: 1280, height: 800)
         case .extraLarge: CGSize(width: 1440, height: 860)
+        case .tall: CGSize(width: 600, height: 1000)
         }
     }
 }

@@ -2,7 +2,9 @@ import AppKit
 import ArrangeWindowsFeature
 import SwiftUI
 
-/// The Zones window's content: the list of zones down the left; to its right, at the top, the live
+/// The Zones window's content: All Apps and the list of zones down the left. All Apps shows one
+/// table of every app with its zone and its size, and the zone that takes every other app. A zone
+/// shows, to the right of the list, at the top, the live
 /// preview of the chosen zone's open windows, placed by the real planner (`LivePreview`), as large
 /// as its 45% of the height allows; under it the apps of the zone on the left (a Main and around
 /// zone stacks its Main and Around lists, so each row is one line) and the form for the chosen
@@ -19,6 +21,9 @@ struct ZoneEditorView: View {
     @State private var showsAddApp = false
     @State private var deletion: (id: Zone.ID, note: ZoneEditorModel.DeletionNote)?
     @State private var confirmsRestore = false
+    /// All Apps is chosen in the list, in place of a zone. The chosen zone stays in the model.
+    @State private var showsAllApps: Bool
+    @State private var allAppsQuery = ""
     @StateObject private var openWindows = OpenWindowsSource()
     @Environment(\.controlActiveState) private var activeState
 
@@ -28,7 +33,11 @@ struct ZoneEditorView: View {
         _model = State(initialValue: ZoneEditorModel(
             setup: features.arrangeSetup,
             selectedID: defaults.string(forKey: ZoneEditorWindowController.zoneKey)))
+        _showsAllApps = State(initialValue: defaults.bool(forKey: ZoneEditorWindowController.allAppsKey))
     }
+
+    /// The tag of All Apps in the list. No zone has this id.
+    private static let allAppsTag = "zoneEditor.allApps"
 
     private var zone: Zone { model.selectedZone }
 
@@ -41,23 +50,10 @@ struct ZoneEditorView: View {
             zoneList
                 .frame(width: 170)
             Divider()
-            GeometryReader { proxy in
-                VStack(spacing: 0) {
-                    previewArea
-                        .frame(height: (proxy.size.height * Self.previewShare).rounded())
-                    Divider()
-                    HStack(alignment: .top, spacing: 0) {
-                        appsArea
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Divider()
-                        zoneForm
-                            .padding(16)
-                            .frame(width: Self.formWidth, alignment: .topLeading)
-                            .frame(maxHeight: .infinity, alignment: .top)
-                    }
-                    Divider()
-                    buttonBar
-                }
+            if showsAllApps {
+                allAppsPage
+            } else {
+                zonePage
             }
         }
         .frame(minWidth: ZoneEditorWindowController.leastSize.width,
@@ -90,6 +86,28 @@ struct ZoneEditorView: View {
         }
     }
 
+    /// A zone's page: the preview at the top, the apps and the form under it, the buttons along the bottom.
+    private var zonePage: some View {
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                previewArea
+                    .frame(height: (proxy.size.height * Self.previewShare).rounded())
+                Divider()
+                HStack(alignment: .top, spacing: 0) {
+                    appsArea
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    zoneForm
+                        .padding(16)
+                        .frame(width: Self.formWidth, alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
+                Divider()
+                buttonBar
+            }
+        }
+    }
+
     // MARK: Editing
 
     /// Applies one change to the model and saves the zones when they changed.
@@ -102,6 +120,33 @@ struct ZoneEditorView: View {
         defaults.set(updated.selectedID, forKey: ZoneEditorWindowController.zoneKey)
     }
 
+    /// A click in the list: All Apps or a zone. The choice is remembered for the next time.
+    private func choosePage(_ id: String) {
+        if id == Self.allAppsTag {
+            showPage(allApps: true)
+        } else {
+            edit { $0.select(id) }
+            showPage(allApps: false)
+            defaults.set(model.selectedID, forKey: ZoneEditorWindowController.zoneKey)
+        }
+    }
+
+    private func showPage(allApps: Bool) {
+        showsAllApps = allApps
+        defaults.set(allApps, forKey: ZoneEditorWindowController.allAppsKey)
+    }
+
+    /// Apps dropped on a zone in the list: each moves to that zone (`moveApp`). Only the app rows
+    /// of this window give a drop: text from another place that is not an app here is ignored.
+    private func dropApps(_ identifiers: [String], on id: Zone.ID) -> Bool {
+        let known = Set(model.allAppIdentifiers(installed: features.installedApps).map { $0.lowercased() })
+        let apps = identifiers.filter { known.contains($0.lowercased()) }
+        guard !apps.isEmpty else { return false }
+        edit { model in for app in apps { model.moveApp(app, to: id) } }
+        selectedApp = nil
+        return true
+    }
+
     private func syncFromSettings() {
         let current = features.arrangeSetup
         if current != model.setup { model.replace(with: current) }
@@ -111,22 +156,30 @@ struct ZoneEditorView: View {
 
     private var zoneList: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { model.selectedID as String? },
-                                    set: { id in if let id { edit { $0.select(id) } } })) {
-                ForEach(model.setup.zones) { zone in
-                    Label {
-                        Text(zone.name).lineLimit(1)
-                    } icon: {
-                        PlaceGlyph(anchor: zone.anchor, room: zone.room)
+            List(selection: Binding(get: { showsAllApps ? Self.allAppsTag : model.selectedID as String? },
+                                    set: { id in if let id { choosePage(id) } })) {
+                Label("All Apps", systemImage: "square.grid.2x2")
+                    .tag(Self.allAppsTag)
+                // The header gives the gap between All Apps and the zones.
+                Section("Zones") {
+                    ForEach(model.setup.zones) { zone in
+                        // A drop of an app row on a zone moves the app to that zone.
+                        ZoneDropTarget(onDrop: { dropApps($0, on: zone.id) }) {
+                            Label {
+                                Text(zone.name).lineLimit(1)
+                            } icon: {
+                                PlaceGlyph(anchor: zone.anchor, room: zone.room)
+                            }
+                        }
+                        .tag(zone.id)
                     }
-                    .tag(zone.id)
+                    .onMove { source, destination in edit { $0.moveZones(from: source, to: destination) } }
                 }
-                .onMove { source, destination in edit { $0.moveZones(from: source, to: destination) } }
             }
             .listStyle(.sidebar)
             Divider()
             HStack(spacing: 2) {
-                Button { edit { $0.addZone() } } label: { Image(systemName: "plus") }
+                Button { edit { $0.addZone() }; showPage(allApps: false) } label: { Image(systemName: "plus") }
                     .help("Add a zone")
                     .accessibilityLabel("Add zone")
                 Button {
@@ -135,7 +188,7 @@ struct ZoneEditorView: View {
                 } label: { Image(systemName: "minus") }
                     .help("Delete the chosen zone")
                     .accessibilityLabel("Delete zone")
-                    .disabled(!model.canDeleteZone)
+                    .disabled(!model.canDeleteZone || showsAllApps)
                 Spacer()
             }
             .buttonStyle(.borderless)
@@ -324,8 +377,8 @@ struct ZoneEditorView: View {
                     .disabled(selectedApp == nil || !zone.apps.contains { $0.bundleIdentifier == selectedApp })
                 Spacer()
                 Text(zone.layout.kind == .mainAndAround
-                     ? "Drag an app to change its order or its column."
-                     : "Drag an app to change the order.")
+                     ? "Drag an app to change its order or its column, or onto a zone to move it."
+                     : "Drag an app to change the order, or onto a zone to move it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -334,34 +387,42 @@ struct ZoneEditorView: View {
         }
     }
 
-    /// One row of an app, for either kind of list.
+    /// One row of an app, for either kind of list: its icon, its name and its size. The size menu
+    /// shows the size that the app gets (`shownSize`), never "the app's own".
     private func appRow(_ identifier: String, names: [String: InstalledApp]) -> some View {
         let zone = zone
-        let listed = zone.apps.first { $0.bundleIdentifier == identifier }
         let display = AppDisplay.name(for: identifier, installed: names)
+        let info = names[identifier.lowercased()]?.info
         return ZoneAppRow(identifier: identifier, name: display.name, isInstalled: display.isInstalled,
-                          size: listed?.size,
-                          otherZones: model.setup.zones.filter { $0.id != zone.id },
-                          // A size lists an app that is not listed yet (the model does).
-                          setSize: { size in edit { $0.setAppSize(size, for: identifier, in: zone.id) } },
-                          moveTo: { target in edit { $0.moveApp(identifier, to: target) } },
-                          letItSortItself: listed == nil ? nil : { edit { $0.sortAutomatically(identifier) } })
+                          size: model.shownSize(of: identifier, in: zone.id, info: info),
+                          // Another size lists an app that is not listed yet (the model does).
+                          setSize: { size in edit { $0.chooseAppSize(size, for: identifier, in: zone.id, info: info) } })
             .tag(identifier)
     }
 
     /// The one plain list of a zone with another layout: the listed apps in their order, then the
-    /// apps with a window open now (in the preview's order), then the others by name.
+    /// apps with a window open now (in the preview's order), then the others by recent use. A row
+    /// drags as its app's identifier, so it can also drop on a zone in the list on the left.
     private func plainList(names: [String: InstalledApp], ranks: [String: Int]) -> some View {
         let zone = zone
         let rows = model.appIdentifiers(in: zone.id, installed: features.installedApps, openRanks: ranks)
+        // A drag lists the app in this zone, at the place among the listed apps above the drop point.
+        func drop(_ items: [String], before destination: Int) -> Bool {
+            guard let identifier = items.first,
+                  let source = rows.firstIndex(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame })
+            else { return false }
+            edit { $0.moveAppRow(from: source, to: destination, in: zone.id, installed: features.installedApps,
+                                 openRanks: ranks) }
+            return true
+        }
         return List(selection: $selectedApp) {
-            ForEach(rows, id: \.self) { appRow($0, names: names) }
-                // A drag lists the app in this zone, at the place among the listed apps above.
-                .onMove { source, destination in
-                    guard let row = source.first else { return }
-                    edit { $0.moveAppRow(from: row, to: destination, in: zone.id, installed: features.installedApps,
-                                         openRanks: ranks) }
+            ForEach(Array(rows.enumerated()), id: \.element) { position, identifier in
+                DropRow(onDrop: { drop($0, before: position) }) {
+                    appRow(identifier, names: names)
+                        .draggable(identifier)
                 }
+                .tag(identifier)
+            }
             if rows.isEmpty {
                 Text("No app goes here yet. Use + to add one.")
                     .font(.callout)
@@ -370,6 +431,8 @@ struct ZoneEditorView: View {
         }
         .listStyle(.bordered(alternatesRowBackgrounds: true))
         .frame(minHeight: 60, maxHeight: .infinity)
+        // Over the empty part of the list: the end of the list.
+        .dropDestination(for: String.self) { items, _ in drop(items, before: rows.count) }
         .onDeleteCommand(perform: sortSelectedApp)
     }
 
@@ -419,6 +482,71 @@ struct ZoneEditorView: View {
         guard let id = selectedApp, zone.apps.contains(where: { $0.bundleIdentifier == id }) else { return }
         selectedApp = nil
         edit { $0.sortAutomatically(id) }
+    }
+
+    // MARK: All Apps
+
+    /// Every app in one table, with its zone and its size, opened most recently first; a search
+    /// field over it, and the zone that takes every other app under it. No preview and no zone form.
+    private var allAppsPage: some View {
+        let names = appNames
+        let zones = AppZones(setup: model.setup)
+        let rows = model.allAppIdentifiers(installed: features.installedApps).compactMap { identifier in
+            let display = AppDisplay.name(for: identifier, installed: names)
+            return allAppsQuery.isEmpty || display.name.localizedCaseInsensitiveContains(allAppsQuery)
+                ? (identifier, display) : nil
+        }
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("All Apps").font(.headline)
+                    Text("The zone and the size of each app, most recently used first.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    TextField("Search", text: $allAppsQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 240)
+                }
+                List {
+                    ForEach(rows, id: \.0) { identifier, display in
+                        let info = names[identifier.lowercased()]?.info
+                        let zoneID = zones.zone(for: info ?? AppInfo(bundleIdentifier: identifier, category: nil,
+                                                                     isBrowser: false))
+                        ZoneAppRow(identifier: identifier, name: display.name, isInstalled: display.isInstalled,
+                                   size: model.shownSize(of: identifier, in: zoneID, info: info),
+                                   setSize: { size in edit { $0.chooseAppSize(size, for: identifier, in: zoneID, info: info) } },
+                                   zone: (current: zoneID, all: model.setup.zones,
+                                          choose: { target in edit { $0.setZone(target, for: identifier, info: info) } }))
+                    }
+                    if rows.isEmpty {
+                        Text("No app found.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .listStyle(.bordered(alternatesRowBackgrounds: true))
+                .frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Everything else goes to:")
+                        Picker("Everything else goes to", selection: Binding(get: { model.catchAllID },
+                                                                             set: { id in edit { $0.setCatchAll(id) } })) {
+                            ForEach(model.setup.zones) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Text("Apps that no zone takes go here.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+            Divider()
+            buttonBar
+        }
     }
 
     /// The old Add App… panel: apps from anywhere on this Mac.
@@ -648,37 +776,76 @@ private struct DropRow<Content: View>: View {
     }
 }
 
-/// One app of a zone: its icon and name, a size menu and a ⋯ menu with Move to and, for a listed
-/// app, Let It Sort Itself. A size lists an app that is not listed yet. It is always one line:
-/// the name takes the room that is left and is cut short only when it must be.
+/// A zone in the list on the left that takes a drop of app rows, with the accent colour behind it
+/// while a drag is over it.
+private struct ZoneDropTarget<Content: View>: View {
+    let onDrop: ([String]) -> Bool
+    @ViewBuilder let content: Content
+    @State private var isTargeted = false
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.accentColor.opacity(0.25))
+                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 1.5) }
+                        .padding(-3)
+                }
+            }
+            .dropDestination(for: String.self) { items, _ in onDrop(items) } isTargeted: { isTargeted = $0 }
+    }
+}
+
+/// One app: its icon and name, then, on the All Apps page, "Zone:" and a menu of the zones, and
+/// "Size:" and the size menu. The size menu always shows a real size (`ZoneEditorModel.shownSize`).
+/// It is always one line: the name takes the room that is left and is cut short only when it must be.
 private struct ZoneAppRow: View {
     let identifier: String
     let name: String
     let isInstalled: Bool
-    let size: ZoneWindowSize?
-    let otherZones: [Zone]
-    let setSize: (ZoneWindowSize?) -> Void
-    let moveTo: (Zone.ID) -> Void
-    let letItSortItself: (() -> Void)?
+    let size: ZoneWindowSize
+    let setSize: (ZoneWindowSize) -> Void
+    /// The zone menu of the All Apps page: the zone the app goes to now, every zone, and the choice.
+    var zone: (current: Zone.ID, all: [Zone], choose: (Zone.ID) -> Void)?
 
     var body: some View {
         HStack(spacing: 8) {
             Image(nsImage: AppDisplay.icon(for: identifier)).resizable().frame(width: 20, height: 20)
             nameLine
             Spacer(minLength: 4)
-            sizeMenu
-            moreMenu
+            if let zone {
+                labelled("Zone:") {
+                    Picker("Zone", selection: Binding(get: { zone.current }, set: zone.choose)) {
+                        ForEach(zone.all) { Text($0.name).tag($0.id) }
+                    }
+                    .help("The zone of this app's windows")
+                    .accessibilityLabel("Zone of \(name)")
+                }
+                .padding(.trailing, 6)
+            }
+            labelled("Size:") {
+                Picker("Size", selection: Binding(get: { size }, set: setSize)) {
+                    ForEach(ZoneWindowSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .help("The size of this app's windows")
+                .accessibilityLabel("Size of \(name)")
+            }
         }
-        .contextMenu { actions }
     }
 
-    private var moreMenu: some View {
-        Menu { actions } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Move this app to another zone")
-            .accessibilityLabel("Choices for \(name)")
+    private func labelled<Menu: View>(_ label: String, @ViewBuilder menu: () -> Menu) -> some View {
+        HStack(spacing: 4) {
+            Text(label).foregroundStyle(.secondary).accessibilityHidden(true)
+            menu()
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+        }
+        .fixedSize()
     }
 
     private var nameLine: some View {
@@ -688,34 +855,6 @@ private struct ZoneAppRow: View {
                 Text("Not installed").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .fixedSize().layoutPriority(1)
             }
-        }
-    }
-
-    /// The size of the app's windows: Usual (the app's own), then the five sizes.
-    private var sizeMenu: some View {
-        Picker("Size", selection: Binding(get: { size }, set: setSize)) {
-            Text(ZoneWindowSize.usualTitle).tag(ZoneWindowSize?.none)
-            Divider()
-            ForEach(ZoneWindowSize.allCases, id: \.self) { Text($0.title).tag(ZoneWindowSize?.some($0)) }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
-        .help("The size of this app's windows")
-        .accessibilityLabel("Size of \(name)")
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        Menu("Move to") {
-            ForEach(otherZones) { zone in
-                Button(zone.name) { moveTo(zone.id) }
-            }
-        }
-        if let letItSortItself {
-            Divider()
-            Button("Let It Sort Itself", action: letItSortItself)
         }
     }
 }

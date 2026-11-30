@@ -61,7 +61,8 @@ extension ZoneWindowSize {
     /// any screen a larger choice is never smaller, across or down (`ZoneEditorModelTests`).
     /// Extra small, medium and extra large are the chat, three-panes and browser rules; large is
     /// the document rule's share of the screen with caps below extra large's; small is between
-    /// extra small and medium. No app's name is tied to any of them.
+    /// extra small and medium. No app's name is tied to any of them. Tall is not a step of the
+    /// five: it is the tall list's own rule, thin and tall, for Reminders and to-do apps.
     public var rule: SizeRule {
         switch self {
         case .extraSmall: AppShape.chat.rule
@@ -73,21 +74,31 @@ extension ZoneWindowSize {
             SizeRule(width: 0.56, height: 0.72, minWidth: 1200, maxWidth: 1700, minHeight: 760, maxHeight: 1200,
                      ratios: 1.4...1.6)
         case .extraLarge: AppShape.browser.rule
+        case .tall: AppShape.tallList.rule
+        }
+    }
+
+    /// The five sizes that go up in step, Extra small to Extra large (all but Tall).
+    public static let steps: [ZoneWindowSize] = [.extraSmall, .small, .medium, .large, .extraLarge]
+
+    /// The size nearest to an app shape: the size that the menu of an app's row shows when the
+    /// person chose no size for the app.
+    public init(nearest shape: AppShape) {
+        switch shape {
+        case .chat: self = .extraSmall
+        case .threePanes, .player: self = .medium
+        case .document: self = .large
+        case .browser: self = .extraLarge
+        case .tallList: self = .tall
         }
     }
 
     /// The template nearest to an app shape that an earlier version saved (its raw value), so an
-    /// old choice still gives about the same size. A tall list has no template (it is an app's
-    /// own shape for Reminders and to-do apps), and an unknown value is ignored: both give nil,
-    /// the app's own size.
+    /// old choice still gives about the same size. A tall list becomes Tall. An unknown value is
+    /// ignored and gives nil, the app's own size.
     init?(legacyShape raw: String) {
-        switch raw {
-        case "chat": self = .extraSmall
-        case "threePanes", "player": self = .medium
-        case "document": self = .large
-        case "browser": self = .extraLarge
-        default: return nil
-        }
+        guard let shape = AppShape(rawValue: raw) else { return nil }
+        self.init(nearest: shape)
     }
 }
 

@@ -672,11 +672,153 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.selectedID, "topLeft", "the new zone is gone, so the first is chosen")
     }
 
+    // MARK: The size that the menu shows
+
+    func testTheShownSizeIsTheChosenSizeElseTheNearestToTheAppsShape() {
+        var model = model()
+        let cases: [(String, String?, ZoneWindowSize)] = [
+            ("com.apple.MobileSMS", "public.app-category.social-networking", .extraSmall), // chat
+            ("com.apple.mail", nil, .medium),                                              // three panes
+            ("com.apple.Music", "public.app-category.music", .medium),                     // player
+            ("com.t3tools.t3code", nil, .large),                                           // document
+            ("com.ardia.browser", nil, .extraLarge),                                       // browser
+            ("com.apple.reminders", nil, .tall),                                           // tall list
+        ]
+        for (id, category, size) in cases {
+            let info = AppInfo(bundleIdentifier: id, category: category, isBrowser: false)
+            XCTAssertEqual(model.shownSize(of: id, in: "middle", info: info), size, id)
+        }
+        // With no installed app, the identifier alone gives a known shape.
+        XCTAssertEqual(model.shownSize(of: "com.apple.reminders", in: "bottomLeft", info: nil), .tall)
+        // A size the person chose wins.
+        model.setAppSize(.small, for: "com.apple.mail", in: "bottomLeft")
+        XCTAssertEqual(model.shownSize(of: "com.apple.mail", in: "bottomLeft", info: nil), .small)
+    }
+
+    func testAnAppWithNoShapeShowsItsZonesSizeForOtherApps() {
+        let model = model()
+        let info = AppInfo(bundleIdentifier: "com.example.plain", category: nil, isBrowser: false)
+        XCTAssertNil(AppProfiles.shape(for: info))
+        for zone in model.setup.zones {
+            XCTAssertEqual(model.shownSize(of: "com.example.plain", in: zone.id, info: info), zone.otherAppsSize, zone.id)
+        }
+    }
+
+    func testChoosingTheShownSizeChangesNothing() {
+        var model = model()
+        let before = model
+        // Podcasts is not listed; its shown size is Medium (a player).
+        model.chooseAppSize(.medium, for: "com.apple.podcasts", in: "topRight", info: nil)
+        XCTAssertEqual(model, before, "an app is not listed for no reason")
+        // Mail is listed with no size: its shown size changes nothing too.
+        model.chooseAppSize(.medium, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        XCTAssertEqual(model, before)
+    }
+
+    func testChoosingAnotherSizeSavesIt() {
+        var model = model()
+        // A listed app keeps its place and gets the size.
+        model.chooseAppSize(.tall, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.first,
+                       ZoneApp(bundleIdentifier: "com.apple.mail", size: .tall))
+        // An app that is not listed is listed at the end of the zone, with the size.
+        model.chooseAppSize(.large, for: "com.apple.podcasts", in: "topRight", info: nil)
+        XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last,
+                       ZoneApp(bundleIdentifier: "com.apple.podcasts", size: .large))
+        assertValid(model)
+    }
+
+    func testTallIsTheTallListsShape() {
+        XCTAssertEqual(ZoneWindowSize.tall.rule, AppShape.tallList.rule)
+        XCTAssertEqual(ZoneWindowSize.tall.size, CGSize(width: 600, height: 1000))
+        XCTAssertEqual(ZoneWindowSize.steps, ZoneWindowSize.allCases.filter { $0 != .tall })
+        // It is saved and read back like the others.
+        let app = ZoneApp(bundleIdentifier: "com.apple.reminders", size: .tall)
+        XCTAssertEqual(try JSONDecoder().decode(ZoneApp.self, from: JSONEncoder().encode(app)), app)
+        // No place gives it as a zone's size for other apps.
+        XCTAssertFalse(ZoneAnchor.allCases.contains { ZoneWindowSize.usual(at: $0) == .tall })
+    }
+
+    // MARK: All Apps
+
+    func testAllAppsListsTheInstalledAppsByRecentUseThenTheListedAppsThatAreNotInstalled() {
+        var model = model()
+        model.addApp("com.example.gone", to: "topRight")
+        let now = Date()
+        let apps = [InstalledApp(name: "Old", info: AppInfo(bundleIdentifier: "com.example.old", category: nil, isBrowser: false),
+                                 lastUsed: now.addingTimeInterval(-86_400)),
+                    InstalledApp(name: "New", info: AppInfo(bundleIdentifier: "com.example.new", category: nil, isBrowser: false),
+                                 lastUsed: now),
+                    installed("com.apple.MobileSMS", name: "Messages")]
+        let rows = model.allAppIdentifiers(installed: apps)
+        XCTAssertEqual(Array(rows.prefix(3)), ["com.example.new", "com.example.old", "com.apple.MobileSMS"])
+        // The listed apps of the standard setup that are not installed follow, in zone order, once each.
+        XCTAssertTrue(rows.contains("com.example.gone"))
+        XCTAssertEqual(rows.count, Set(rows.map { $0.lowercased() }).count)
+        XCTAssertFalse(rows.dropFirst(3).contains("com.apple.MobileSMS"), "an installed app shows once")
+    }
+
+    func testChoosingTheZoneAnAppGoesToNowChangesNothing() {
+        var model = model()
+        let before = model
+        let mail = AppInfo(bundleIdentifier: "com.apple.mail", category: nil, isBrowser: false)
+        XCTAssertEqual(model.zoneID(of: "com.apple.mail", info: mail), "bottomLeft")
+        model.setZone("bottomLeft", for: "com.apple.mail", info: mail)
+        XCTAssertEqual(model, before)
+        model.setZone("nothing", for: "com.apple.mail", info: mail)
+        XCTAssertEqual(model, before)
+    }
+
+    func testChoosingAnotherZoneListsTheAppThereOnly() {
+        var model = model()
+        // Messages is listed in Bottom right in the standard setup.
+        let messages = AppInfo(bundleIdentifier: "com.apple.MobileSMS", category: nil, isBrowser: false)
+        model.setZone("topRight", for: "com.apple.MobileSMS", info: messages)
+        XCTAssertEqual(model.zoneID(of: "com.apple.MobileSMS", info: messages), "topRight")
+        XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last?.bundleIdentifier, "com.apple.MobileSMS")
+        XCTAssertFalse(model.setup.zone(id: "bottomRight")!.apps.contains { $0.bundleIdentifier == "com.apple.MobileSMS" })
+        // An app that sorts by itself is listed at the end of the new zone.
+        let plain = AppInfo(bundleIdentifier: "com.example.plain", category: nil, isBrowser: false)
+        model.setZone("topLeft", for: "com.example.plain", info: plain)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.apps.last?.bundleIdentifier, "com.example.plain")
+        assertValid(model)
+    }
+
+    // MARK: Everything else goes to
+
+    func testTheCatchAllIsTheZoneThatTakesEveryOtherApp() {
+        XCTAssertEqual(model().catchAllID, "middle")
+    }
+
+    func testSetCatchAllMovesTheOtherKindOnly() {
+        var model = model()
+        let plain = AppInfo(bundleIdentifier: "com.example.plain", category: nil, isBrowser: false)
+        model.setCatchAll("topRight")
+        XCTAssertEqual(model.catchAllID, "topRight")
+        XCTAssertEqual(model.zoneID(of: "com.example.plain", info: plain), "topRight")
+        XCTAssertFalse(model.setup.zone(id: "middle")!.takes.contains(.other))
+        XCTAssertTrue(model.setup.zone(id: "middle")!.takes.contains(.work), "its other kinds stay")
+        XCTAssertEqual(model.setup.zone(id: "topRight")!.takes, [.reading, .other])
+        XCTAssertEqual(model.setup.zones.map(\.apps), ArrangeSetup.standard.zones.map(\.apps), "the lists stay")
+        assertValid(model)
+        // The same zone again, or a zone that is not there, changes nothing.
+        let after = model
+        model.setCatchAll("topRight")
+        model.setCatchAll("nothing")
+        XCTAssertEqual(model, after)
+        // The catch-all survives a new zone and the deletion of another.
+        model.addZone()
+        model.deleteZone(id: "bottomLeft")
+        XCTAssertEqual(model.catchAllID, "topRight")
+        assertValid(model)
+    }
+
     // MARK: The words
 
     func testTheWordsAreThoseOfTheDesign() {
-        XCTAssertEqual(ZoneWindowSize.allCases.map(\.title), ["Extra small", "Small", "Medium", "Large", "Extra large"])
-        XCTAssertEqual(ZoneWindowSize.usualTitle, "Usual")
+        XCTAssertEqual(ZoneWindowSize.allCases.map(\.title),
+                       ["Extra small", "Small", "Medium", "Large", "Extra large", "Tall"])
+        XCTAssertFalse(ZoneWindowSize.allCases.map(\.title).contains("Usual"), "the menu never shows Usual")
         XCTAssertEqual(AppRole.allCases.map(\.title), ["Main", "Around"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
                        ["Steps into the corner", "Diamond", "Diagonal", "Main and around"])
