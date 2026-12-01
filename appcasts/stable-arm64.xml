@@ -3,17 +3,21 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.3.0</title>
-      <sparkle:version>300090000</sparkle:version>
-      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+      <title>v0.3.1</title>
+      <sparkle:version>300190000</sparkle:version>
+      <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- New: Arrange Windows. It puts each kind of app in its own place on each screen: browsers top left, reading and listening top right, mail, notes and calendars bottom left, chat bottom right, and your work in the middle, round a centred main window. A part of every window stays in view, so you can click any window. Each window gets a size that shows its sidebars and suits the screen. Choose it from the menu bar menu or Settings, or open `simplemacfixes://arrange-windows` from Raycast, Shortcuts or a keyboard tool.
-- You can move an app to another place on the Windows tab in Settings, with Edit.
-- New: Maximize All Windows. It maximizes every window on its own screen at once, with no animation. Choose it from the menu bar menu, or open `simplemacfixes://maximize-windows`.
-- New choice on the Fixes tab: Fit the Dock to the screen. It sets the Dock's size to suit the main screen: 32, 48 or 64 points. Your own Dock settings come back when you turn it off.
-- Settings is wider, with two columns, so no tab gets tall. Settings now has four tabs: General, Windows, Fixes and Keyboard.
+      <description sparkle:format="plain-text">- New: you can now change the zones that Arrange Windows uses. On the Windows tab in Settings, choose Edit Zones…. The Zones window shows every zone at its place on the screen: the four corners, the four edges and the middle. Click a zone to change it, and drag an app onto a zone to move the app there.
+- The large preview in the Zones window shows your own open windows, at their real sizes, as the next arrange will put them. Every change shows at once.
+- Each zone has one of two layouts. Diagonal puts the windows in steps, across the corner or out of it, with the first window at the top or at the bottom. Boat + oars puts your main windows (boats) in the middle and the other windows (oars) round them. Choose how many boats sit side by side, how the boats stack, and where the oars start, which way they go round, how much they cover the boats and how large they are.
+- Each app has its own row in its zone, with a size: Extra small, Small, Medium, Large, Extra large or Tall. Drag the rows to set the order of the windows. Choose which zone takes every other app.
+- The window that you are using comes first in its zone, and its zone comes in front of the others.
+- Arrange Windows now remembers the smallest size that each app keeps, also after a restart, so those windows stay in their places.
+- Fit the Dock to the screen now uses every Dock size from 16 to 128 points, and has a Magnification choice: how much the icon under the pointer grows. It starts at twice the Dock's size.
+- A maximized window now leaves a small gap of 8 points at each edge, the same as the system's own fill, if you have not chosen a gap before. You can change it on the Windows tab.
+- Arrange Windows no longer has Copy Link on the Windows tab. Your earlier choices of where to put an app are moved to the new zones. Reset Settings puts the zones back as they were on a new install.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.0/Simple-Mac-Fixes-v0.3.0-macos-arm64.zip" length="3942095" type="application/octet-stream" sparkle:edSignature="0ePGNQT1CZqiSFfgx9u4bwJk7kD+zCiTGdkNufvK4/2VWN/MR8B42FLl+ydMEAHK1p1qLsJHStMl9AS+TjKyDg==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.1/Simple-Mac-Fixes-v0.3.1-macos-arm64.zip" length="4517711" type="application/octet-stream" sparkle:edSignature="9VvSupImgNBknRvUEJoR2uq7G6HtegzNj2rH/r5FvNReM12RgBl72BQfNSPq6pMw6W8zh37UtWoTvhyRmwOnDQ==" />
     </item>
   </channel>
 </rss>
