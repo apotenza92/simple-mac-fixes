@@ -6,7 +6,7 @@ import Foundation
 /// one zone, an app in one list, exactly one zone for every other app.
 public struct ZoneEditorModel: Equatable, Sendable {
     public private(set) var setup: ArrangeSetup
-    /// The zone chosen in the list. Always the id of a zone in the setup.
+    /// The zone chosen in the overview. Always the id of a zone in the setup.
     public private(set) var selectedID: Zone.ID
 
     public init(setup: ArrangeSetup, selectedID: Zone.ID? = nil) {
@@ -19,12 +19,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
         setup.zone(id: selectedID) ?? setup.zones[0]
     }
 
-    /// The places a new zone takes: corners first, then the edges, then the middle.
-    static let placesForNewZones: [ZoneAnchor] = [
-        .topLeft, .topRight, .bottomLeft, .bottomRight, .top, .bottom, .left, .right, .middle,
-    ]
-
-    public static let newZoneName = "New zone"
     public static let longestName = 40
 
     // MARK: Choosing
@@ -48,73 +42,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     // MARK: Zones
 
-    /// Adds "New zone" at the first free place (a corner first), with Diagonal, normal spacing,
-    /// the whole screen as its room, the size for other apps that its place gives
-    /// (`ZoneWindowSize.usual(at:)`) and no kinds, just before the last zone, so the last zone
-    /// (Middle in the standard setup) stays in front. Chooses it.
-    @discardableResult
-    public mutating func addZone() -> Zone.ID {
-        let used = Set(setup.zones.map(\.anchor))
-        let anchor = Self.placesForNewZones.first { !used.contains($0) } ?? .topLeft
-        var number = 1
-        while setup.zones.contains(where: { $0.id == "zone-\(number)" }) { number += 1 }
-        let id = "zone-\(number)"
-        let names = Set(setup.zones.map(\.name))
-        var name = Self.newZoneName
-        var copy = 2
-        while names.contains(name) {
-            name = "\(Self.newZoneName) \(copy)"
-            copy += 1
-        }
-        setup.zones.insert(Zone(id: id, name: name, anchor: anchor, room: .wholeScreen, layout: anchor.corner == nil ? .diagonal : .cornerSteps,
-                              otherAppsSize: .usual(at: anchor)),
-                           at: max(setup.zones.count - 1, 0))
-        commit()
-        selectedID = id
-        return id
-    }
-
-    /// The last zone cannot go: a setup always has a zone for every other app.
-    public var canDeleteZone: Bool { setup.zones.count > 1 }
-
-    /// What to ask before a zone goes: what happens to its apps.
-    public struct DeletionNote: Equatable, Sendable {
-        public var title: String
-        public var message: String
-    }
-
-    /// The question for deleting a zone: "Delete Top right?" and "Its apps will go back to
-    /// sorting by themselves." Nil when the zone cannot be deleted. It names no kinds: the kinds
-    /// of the zone go to the zone that takes every other app (`ArrangeSetup.deletingZone`), and
-    /// the person sees only that the apps sort by themselves again.
-    public func deletionNote(for id: Zone.ID) -> DeletionNote? {
-        guard canDeleteZone, let zone = setup.zone(id: id) else { return nil }
-        return DeletionNote(title: "Delete \(zone.name)?", message: "Its apps will go back to sorting by themselves.")
-    }
-
-    /// Deletes a zone through `ArrangeSetup.deletingZone(id:)`. Chooses the zone before it, or the
-    /// first, when the chosen zone went.
-    public mutating func deleteZone(id: Zone.ID) {
-        guard canDeleteZone, let index = setup.zones.firstIndex(where: { $0.id == id }) else { return }
-        setup = setup.deletingZone(id: id)
-        if selectedID == id { selectedID = setup.zones[max(index - 1, 0)].id }
-    }
-
-    /// Moves zones in the list, as a drag in a list does: `source` offsets go before the zone at
-    /// `destination` (an offset in the list as it is before the move).
-    public mutating func moveZones(from source: IndexSet, to destination: Int) {
-        setup.zones = Self.moved(setup.zones, from: source, to: destination)
-        commit()
-    }
-
-    /// Moves one zone to a place in the list: 0 is the back, the count less one the front.
-    public mutating func moveZone(id: Zone.ID, toIndex index: Int) {
-        guard let from = setup.zones.firstIndex(where: { $0.id == id }) else { return }
-        let target = min(max(index, 0), setup.zones.count - 1)
-        guard from != target else { return }
-        moveZones(from: [from], to: target > from ? target + 1 : target)
-    }
-
     /// Renames a zone. A name with nothing in it is ignored, a long one is cut.
     public mutating func rename(id: Zone.ID, to name: String) {
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.longestName))
@@ -123,18 +50,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     // MARK: A zone's place and layout
-
-    /// Sets the place. A Diagonal zone steps into the corner at a corner place and goes down and
-    /// to the right at any other place (`normalized`). The size for other apps follows the new place (`ZoneWindowSize.usual(at:)`): the
-    /// person cannot see that value, so a moved zone must not keep one that belongs to its old
-    /// place. The same place again changes nothing.
-    public mutating func setAnchor(_ anchor: ZoneAnchor, for id: Zone.ID) {
-        edit(id) { zone in
-            guard zone.anchor != anchor else { return }
-            zone.anchor = anchor
-            zone.otherAppsSize = .usual(at: anchor)
-        }
-    }
 
     /// How a Diagonal zone at a corner place steps: across the corner (`.cornerSteps`) or out of
     /// it along its diagonal (`.diagonal`). Nothing changes at a place that is not a corner, or
@@ -165,9 +80,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
         edit(id) { $0.spacing = spacing }
     }
 
-    public mutating func setKeepsInReach(_ keeps: Bool, for id: Zone.ID) {
-        edit(id) { $0.keepsInReach = keeps }
-    }
 
     /// How much of each around window lies over the main windows. Only in Main and around; the
     /// value is held inside its range.
@@ -204,6 +116,29 @@ public struct ZoneEditorModel: Equatable, Sendable {
             values.start = value
             zone.layout = .mainAndAround(values)
         }
+    }
+
+    /// How the main windows stack: straight down or diagonal. Only in Main and around.
+    public mutating func setStack(_ value: BoatStack, for id: Zone.ID) {
+        edit(id) { zone in
+            guard case .mainAndAround(var values) = zone.layout else { return }
+            values.stack = value
+            zone.layout = .mainAndAround(values)
+        }
+    }
+
+    /// Where the first main window of the stack goes: at the top or at the bottom. Only in Main and around.
+    public mutating func setFirstBoat(_ value: FirstPlace, for id: Zone.ID) {
+        edit(id) { zone in
+            guard case .mainAndAround(var values) = zone.layout else { return }
+            values.firstBoat = value
+            zone.layout = .mainAndAround(values)
+        }
+    }
+
+    /// Where the first window of a Diagonal zone goes: at the bottom or at the top.
+    public mutating func setFirstPlace(_ value: FirstPlace, for id: Zone.ID) {
+        edit(id) { $0.firstPlace = value }
     }
 
     /// The way the around windows follow the first one. Only in Main and around.
@@ -328,6 +263,22 @@ public struct ZoneEditorModel: Equatable, Sendable {
             .filter { app in zones.listing(for: app.info) == nil && zones.zone(for: app.info) == id }
             .sorted(by: InstalledApp.byRecentUse)
         return Self.ordered(byUse, openRanks: openRanks)
+    }
+
+    /// The apps that the overview of every zone shows in a zone, as icons: the listed apps in
+    /// their order, then the installed apps of a kind that this zone takes (browsers in Top left),
+    /// opened most recently first. The apps that go to the zone for every other app are not
+    /// listed one by one: that zone shows one "Every other app" icon (`catchAllID`).
+    public func overviewApps(in id: Zone.ID, installed: [InstalledApp]) -> [String] {
+        guard let zone = setup.zone(id: id) else { return [] }
+        let zones = AppZones(setup: setup)
+        let kinds = zone.takes.subtracting([.other])
+        let byKind = installed
+            .filter { app in
+                zones.listing(for: app.info) == nil && kinds.contains(AppZones.kind(for: app.info))
+            }
+            .sorted(by: InstalledApp.byRecentUse)
+        return zone.apps.map(\.bundleIdentifier) + byKind.map(\.id)
     }
 
     /// The open apps of a zone and their place in the live preview's order for it: the number of
@@ -474,6 +425,21 @@ public struct ZoneEditorModel: Equatable, Sendable {
             }
         }
         return result
+    }
+
+    /// Every Boat and oars zone has at least one boat (the owner's request): a zone whose Boat
+    /// list is empty gets the first app of its Oars list as its boat, listed first with the boat
+    /// role. `except` is an app that the person just moved to Oars, so it is not sent straight
+    /// back; it is the boat only when no other app is there. A zone with no apps at all stays as
+    /// it is (the arrange then takes the window in front as the boat).
+    public mutating func ensureBoats(installed: [InstalledApp], except: String? = nil) {
+        for zone in setup.zones where zone.layout.kind == .mainAndAround {
+            let columns = columns(in: zone.id, installed: installed)
+            guard columns.main.isEmpty else { continue }
+            let candidates = columns.around.filter { except == nil || !Self.same($0, except!) }
+            guard let first = candidates.first ?? columns.around.first else { continue }
+            moveAppToColumn(first, role: .main, before: 0, in: zone.id, installed: installed)
+        }
     }
 
     /// A drag in the columns: the app goes into the column of `role`, before the row at

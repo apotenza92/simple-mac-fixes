@@ -2,22 +2,16 @@ import CoreGraphics
 import Foundation
 
 // The words the Zones window shows, in plain language: no engine names (hull, satellite,
-// category, bundle). One word for one item, as in the design's naming table.
+// category, bundle). One word for one item, as in the design's naming table. The owner named the
+// Main and around layout Boat and oars (after Siracusa's boat): a main window is a boat, a window
+// round it an oar ("Boat 1", "Oar 1").
 
 extension AppRole {
     /// The heading of the column.
     public var title: String {
         switch self {
-        case .main: "Main"
-        case .around: "Around"
-        }
-    }
-
-    /// The line under the heading.
-    public var detail: String {
-        switch self {
-        case .main: "Large, in the centre"
-        case .around: "Round the main windows, in this order"
+        case .main: "Boats"
+        case .around: "Oars"
         }
     }
 }
@@ -89,7 +83,7 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .diagonal: "Diagonal"
-        case .mainAndAround: "Main and around"
+        case .mainAndAround: "Boat and oars"
         }
     }
 
@@ -97,19 +91,7 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     public var shortTitle: String {
         switch self {
         case .diagonal: "Diagonal"
-        case .mainAndAround: "Main + around"
-        }
-    }
-
-    /// One line that says what the person will see with that layout at that place.
-    public static func detail(of layout: ZoneLayout, at anchor: ZoneAnchor) -> String {
-        switch layout {
-        case .cornerSteps where anchor.corner != nil, .diamond where anchor.corner != nil:
-            "Each window touches the corner."
-        case .diagonal where anchor.corner != nil:
-            "The windows step out of the corner."
-        case .cornerSteps, .diamond, .diagonal: "Each window sits a step down and to the right of the one before."
-        case .mainAndAround: "Main apps stack in the centre. Others sit on their corners and sides."
+        case .mainAndAround: "Boat + oars"
         }
     }
 }
@@ -161,6 +143,24 @@ extension AroundStart {
         case .bottomLeft: "Bottom left"
         case .bottom: "Bottom"
         case .bottomRight: "Bottom right"
+        }
+    }
+}
+
+extension FirstPlace {
+    public var title: String {
+        switch self {
+        case .top: "First at the top"
+        case .bottom: "First at the bottom"
+        }
+    }
+}
+
+extension BoatStack {
+    public var title: String {
+        switch self {
+        case .straightDown: "Straight"
+        case .diagonal: "Diagonal"
         }
     }
 }

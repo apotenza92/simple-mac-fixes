@@ -28,6 +28,33 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertEqual(model.setup, model.setup.normalized(), file: file, line: line)
     }
 
+    // MARK: At least one boat
+
+    /// A Boat and oars zone with no boat gets the first oar as its boat; an app just moved to
+    /// Oars is not sent straight back while another app can be the boat.
+    func testEveryBoatAndOarsZoneHasABoat() {
+        let plain = [installed(S.finder, name: "Finder"), installed(S.unknown, name: "Zebra")]
+        var model = model()
+        model.setLayout(.mainAndAround, for: "top")
+        model.addApp("com.apple.finder", to: "top")
+        model.addApp(S.unknown.bundleIdentifier!, to: "top")
+        XCTAssertEqual(model.columns(in: "top", installed: plain).main, [])
+        model.ensureBoats(installed: plain)
+        XCTAssertEqual(model.columns(in: "top", installed: plain).main, ["com.apple.finder"])
+        // The person moves Finder to Oars: Zebra becomes the boat, not Finder again.
+        model.moveAppToColumn("com.apple.finder", role: .around, before: 0, in: "top", installed: plain)
+        model.ensureBoats(installed: plain, except: "com.apple.finder")
+        XCTAssertEqual(model.columns(in: "top", installed: plain).main, [S.unknown.bundleIdentifier!])
+        // A zone with a boat already, and a zone with no apps, stay as they are.
+        let before = model
+        model.setLayout(.mainAndAround, for: "bottom")
+        var after = model
+        after.ensureBoats(installed: plain)
+        XCTAssertEqual(after, model)
+        XCTAssertNotEqual(before, model)
+        assertValid(model)
+    }
+
     // MARK: Columns
 
     func testTheColumnsHaveThePlacedAppsFirstThenTheOthersByName() {
@@ -307,19 +334,19 @@ final class ZoneColumnsTests: XCTestCase {
         ZoneApp(bundleIdentifier: info.bundleIdentifier!, role: role)
     }
 
-    /// The first listed main app is the lowest of the stack, in front; the next is a step above it
+    /// The first listed main app is the highest of the stack, in front; the next is a step below it
     /// (and so on): the order of the list sets the order of the stack, whatever the windows' own order.
     func testTheMainStackFollowsTheListOrder() {
         let windows = [S.t3, S.butter, S.word]
         for depths in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
             let forward = plan([entry(S.t3, .main), entry(S.butter, .main), entry(S.word, .main)], windows: windows,
                                area: S.large, depths: depths)
-            XCTAssertGreaterThan(forward[0]!.minY, forward[1]!.minY, "\(depths)")
-            XCTAssertGreaterThan(forward[1]!.minY, forward[2]!.minY, "\(depths)")
+            XCTAssertLessThan(forward[0]!.minY, forward[1]!.minY, "\(depths)")
+            XCTAssertLessThan(forward[1]!.minY, forward[2]!.minY, "\(depths)")
             let reversed = plan([entry(S.word, .main), entry(S.butter, .main), entry(S.t3, .main)], windows: windows,
                                 area: S.large, depths: depths)
-            XCTAssertLessThan(reversed[0]!.minY, reversed[1]!.minY, "\(depths)")
-            XCTAssertLessThan(reversed[1]!.minY, reversed[2]!.minY, "\(depths)")
+            XCTAssertGreaterThan(reversed[0]!.minY, reversed[1]!.minY, "\(depths)")
+            XCTAssertGreaterThan(reversed[1]!.minY, reversed[2]!.minY, "\(depths)")
         }
     }
 
@@ -380,6 +407,93 @@ final class ZoneColumnsTests: XCTestCase {
         }
     }
 
+    /// The plan's frames and the window in front of each zone, with the Middle zone's values changed.
+    private func stackPlan(stack: BoatStack = .straightDown, firstBoat: FirstPlace = .top, front: Int? = nil,
+                           windows: [AppInfo] = [S.t3, S.butter, S.word]) -> ArrangePlanner.Plan {
+        var setup = ArrangeSetup.standard
+        let middle = setup.zones.firstIndex { $0.id == "middle" }!
+        setup.zones[middle].apps = [entry(S.t3, .main), entry(S.butter, .main), entry(S.word, .main)]
+        setup.zones[middle].layout = .mainAndAround(MainAndAround(stack: stack, firstBoat: firstBoat))
+        let scenario = Scenario(name: "stack", area: S.large, gap: 8,
+                                windows: S.windows(windows, in: S.large, depths: Array(windows.indices)))
+        return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: S.large, gap: 8,
+                                   setup: setup, front: front)
+    }
+
+    private func frames(_ plan: ArrangePlanner.Plan) -> [Int: CGRect] {
+        Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, $0.frame) })
+    }
+
+    /// Straight down: the boats share their left edge, each next one a step lower. Diagonal: each
+    /// next one also a step to the right. At the bottom: the first is lowest, each next one higher.
+    /// The first boat is always in front (raised last).
+    func testTheStackChoices() {
+        let straight = frames(stackPlan())
+        XCTAssertEqual(straight[0]!.minX, straight[1]!.minX)
+        XCTAssertLessThan(straight[0]!.minY, straight[1]!.minY)
+        XCTAssertLessThan(straight[1]!.minY, straight[2]!.minY)
+        let diagonal = frames(stackPlan(stack: .diagonal))
+        XCTAssertLessThan(diagonal[0]!.minX, diagonal[1]!.minX)
+        XCTAssertLessThan(diagonal[1]!.minX, diagonal[2]!.minX)
+        XCTAssertLessThan(diagonal[0]!.minY, diagonal[1]!.minY)
+        let bottom = frames(stackPlan(firstBoat: .bottom))
+        XCTAssertGreaterThan(bottom[0]!.minY, bottom[1]!.minY)
+        XCTAssertGreaterThan(bottom[1]!.minY, bottom[2]!.minY)
+        for plan in [stackPlan(), stackPlan(stack: .diagonal), stackPlan(firstBoat: .bottom)] {
+            let boat1 = plan.targets.first { $0.role == .main && $0.order == 0 }
+            XCTAssertEqual(boat1?.id, 0, "T3 Code, first in the list, is Boat 1")
+            if let group = plan.raiseGroups.first(where: { $0.zone == "middle" }) {
+                XCTAssertEqual(group.ids.last, 0, "Boat 1 is raised last, so in front")
+            }
+        }
+    }
+
+    /// A Diagonal zone's sort order (Window sort order): at the bottom (the default, as before) the
+    /// first listed app is lowest, each next one higher; at the top it is highest, each next one
+    /// lower. Either way the first is in front (raised last) and is place 1.
+    func testTheDiagonalSortOrder() {
+        func plan(_ first: FirstPlace) -> ArrangePlanner.Plan {
+            var setup = ArrangeSetup.standard
+            let corner = setup.zones.firstIndex { $0.id == "bottomRight" }!
+            XCTAssertEqual(setup.zones[corner].firstPlace, .bottom)
+            setup.zones[corner].firstPlace = first
+            let windows = [S.messages, S.messenger, S.signal]
+            let scenario = Scenario(name: "diagonal order", area: S.large, gap: 8,
+                                    windows: S.windows(windows, in: S.large, depths: Array(windows.indices)))
+            return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: S.large, gap: 8,
+                                       setup: setup, front: nil)
+        }
+        let bottom = frames(plan(.bottom))
+        XCTAssertGreaterThan(bottom[0]!.minY, bottom[1]!.minY)
+        XCTAssertGreaterThan(bottom[1]!.minY, bottom[2]!.minY)
+        let top = frames(plan(.top))
+        XCTAssertLessThan(top[0]!.minY, top[1]!.minY)
+        XCTAssertLessThan(top[1]!.minY, top[2]!.minY)
+        for each in [plan(.bottom), plan(.top)] {
+            XCTAssertEqual(each.targets.first { $0.order == 0 }?.id, 0, "Messages, first in the list, is 1")
+            if let group = each.raiseGroups.first(where: { $0.zone == "bottomRight" }) {
+                XCTAssertEqual(group.ids.last, 0, "the first is raised last, so in front")
+            }
+        }
+    }
+
+    /// The window in use takes the first place of its zone for that arrange only: Word, third in
+    /// the list, becomes Boat 1 at the top when it is in use. The setup does not change.
+    func testTheWindowInUseIsFirstForThatArrange() {
+        let plan = stackPlan(front: 2)
+        XCTAssertEqual(plan.targets.first { $0.role == .main && $0.order == 0 }?.id, 2)
+        let all = frames(plan)
+        XCTAssertLessThan(all[2]!.minY, all[0]!.minY)
+        XCTAssertLessThan(all[0]!.minY, all[1]!.minY, "the others keep the list's order behind it")
+        // With no window in use, the list's order again.
+        XCTAssertEqual(stackPlan().targets.first { $0.role == .main && $0.order == 0 }?.id, 0)
+        // An oar in use takes the first oar place.
+        let withOar = stackPlan(front: 3, windows: [S.t3, S.butter, S.word, S.finder])
+        let oar = withOar.targets.first { $0.id == 3 }
+        XCTAssertEqual(oar?.role, .around)
+        XCTAssertEqual(oar?.order, 0)
+    }
+
     /// Apps that were never placed come after the placed ones: round the main windows they take the
     /// places the placed apps leave, and in the stack they sit behind the placed main apps.
     func testUnplacedAppsComeAfterThePlacedOnes() {
@@ -388,8 +502,8 @@ final class ZoneColumnsTests: XCTestCase {
         let hull = frames[0]!
         // B is placed: first place, top right.
         XCTAssertTrue(frames[3]!.midX > hull.midX && frames[3]!.midY < hull.midY)
-        // Butter Paper is unplaced: behind T3 Code in the stack, so higher up.
-        XCTAssertLessThan(frames[1]!.minY, frames[0]!.minY)
+        // Butter Paper is unplaced: behind T3 Code in the stack, so lower down.
+        XCTAssertGreaterThan(frames[1]!.minY, frames[0]!.minY)
         // A is unplaced: not on the first place (the top right corner).
         XCTAssertFalse(frames[2]!.maxX > hull.maxX && frames[2]!.minY < hull.minY)
     }

@@ -43,8 +43,6 @@ public enum WindowLayout {
     public struct Slot: Equatable, Sendable {
         public let frame: CGRect
         public let freeCorner: Corner
-        /// The part at the free corner that no other place of the zone covers.
-        public let freeArea: CGRect
     }
 
     /// The places for `count` windows in screen coordinates with y down. `area` is the zone's
@@ -107,11 +105,7 @@ public enum WindowLayout {
         return frames.enumerated().map { index, frame in
             let corner = stepsCorner
                 ?? freeCorner(of: index, in: frames, towards: points[index], from: centre)
-            let point = corner.point(of: frame)
-            let freeArea = CGRect(x: corner == .topLeft || corner == .bottomLeft ? point.x : point.x - step.width,
-                                  y: corner == .topLeft || corner == .topRight ? point.y : point.y - step.height,
-                                  width: step.width, height: step.height)
-            return Slot(frame: frame, freeCorner: corner, freeArea: freeArea)
+            return Slot(frame: frame, freeCorner: corner)
         }
     }
 
@@ -146,22 +140,6 @@ public enum WindowLayout {
         CGRect(x: max(area.minX, min(frame.minX, area.maxX - frame.width)),
                y: max(area.minY, min(frame.minY, area.maxY - frame.height)),
                width: min(frame.width, area.width), height: min(frame.height, area.height))
-    }
-
-    /// A window of another zone made smaller where it would cover `areas` (the free parts
-    /// of the chat windows): cut from the side that keeps the most of it.
-    public static func trim(_ frame: CGRect, avoiding areas: [CGRect]) -> CGRect {
-        var frame = frame
-        for area in areas where frame.intersects(area) {
-            let options = [
-                CGRect(x: frame.minX, y: frame.minY, width: area.minX - frame.minX, height: frame.height),
-                CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: area.minY - frame.minY),
-                CGRect(x: area.maxX, y: frame.minY, width: frame.maxX - area.maxX, height: frame.height),
-                CGRect(x: frame.minX, y: area.maxY, width: frame.width, height: frame.maxY - area.maxY),
-            ].filter { $0.width > 0 && $0.height > 0 }
-            frame = options.max { $0.width * $0.height < $1.width * $1.height } ?? frame
-        }
-        return frame
     }
 
     /// Places in a line across the screen's corner, in steps: each window's corner on the
@@ -297,6 +275,21 @@ extension ZoneAnchor {
         case .left, .middle, .right: 0
         case .bottomLeft, .bottom, .bottomRight: 1
         }
+    }
+
+    /// The share of the room, across or down, that a Main and around zone away from the middle
+    /// takes at its place. The whole room made the star fill the screen, so a zone at a corner
+    /// showed in the middle (the owner's report).
+    static let placedStarShare: CGFloat = 2.0 / 3.0
+
+    /// The part of `room` that a Main and around zone at this place builds its star in: the whole
+    /// room in the middle; at an edge or a corner, `placedStarShare` of the room along each
+    /// direction the place leans to, against those edges.
+    func starRoom(in room: CGRect) -> CGRect {
+        let width = across == 0 ? room.width : (room.width * Self.placedStarShare).rounded()
+        let height = down == 0 ? room.height : (room.height * Self.placedStarShare).rounded()
+        return CGRect(origin: origin(of: CGSize(width: width, height: height), in: room),
+                      size: CGSize(width: width, height: height))
     }
 
     /// Where a block of `size` starts in `inner`: against the anchor's edges, centred along the

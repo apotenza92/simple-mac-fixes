@@ -101,6 +101,12 @@ public final class DockPreviewsFeature {
 
     public init() {}
 
+    /// The app icon of a copy of the Dock (Dock on every screen) under a point, with its frame
+    /// as the Dock reports its own, so a preview opens over the copies too.
+    var copyIcon: ((CGPoint) -> (bundleIdentifier: String, frame: CGRect)?)?
+    /// Told the app whose preview shows, or nil when none does.
+    var shownChanged: (String?) -> Void = { _ in }
+
     public var isRunning: Bool { port != nil }
 
     @discardableResult
@@ -513,6 +519,8 @@ public final class DockPreviewsFeature {
     private func lookUp() {
         guard !lookupInFlight, let point = latestPoint else { return }
         lookupInFlight = true
+        // A copy of the Dock answers at once, from its own layout.
+        let copy = copyIcon?(point)
         lookupQueue.async { [weak self, recentWindows] in
             // The last answer, so the pointer's path never waits on the window list; a
             // fresh one follows and closes a preview that opened over Mission Control. A last
@@ -524,7 +532,7 @@ public final class DockPreviewsFeature {
                 guard MissionControlWatch.windowManagerIsShowing(), !missionControlOpen else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.hide() } }
             }
-            let icon = missionControlOpen ? nil : DockHitTest.appIcon(at: point)
+            let icon = missionControlOpen ? nil : (copy ?? DockHitTest.appIcon(at: point))
             let windows = icon.map { recentWindows.windowsToOpen($0.bundleIdentifier) } ?? []
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -724,6 +732,7 @@ public final class DockPreviewsFeature {
         peek.animates = animates
         steadyReads = 0
         panel.show(beside: icon.frame, edge: DockHitTest.dockEdge, magnified: DockHitTest.dockMagnifies)
+        shownChanged(icon.bundleIdentifier)
         if let pointer = CGEvent(source: nil)?.location { panel.takesMouse(isOnPanel(pointer)) }
         DockAutoHideHold.hold()
         if !sameVisit { hideDockLabel() }
@@ -1018,6 +1027,7 @@ public final class DockPreviewsFeature {
         pictureTask?.cancel()
         pictureTask = nil
         liveWindow.stop()
+        if shownBundle != nil { shownChanged(nil) }
         shownBundle = nil
         shownIcon = nil
         retryWork?.cancel()

@@ -30,12 +30,7 @@ final class ArrangePlannerTests: XCTestCase {
             // The standard zones keep the old regions' raw values as their ids.
             XCTAssertEqual(target.zone, expected.region.rawValue, label, file: file, line: line)
             assertEqual(target.frame, expected.frame, "\(label) frame", file: file, line: line)
-            assertEqual(target.trimmed, expected.trimmed, "\(label) trimmed", file: file, line: line)
             XCTAssertEqual(target.freeCorner, expected.corner, label, file: file, line: line)
-        }
-        XCTAssertEqual(plan.protected.count, golden.protected.count, "\(name): free corners", file: file, line: line)
-        for (index, (area, expected)) in zip(plan.protected, golden.protected).enumerated() {
-            assertEqual(area, expected, "\(name) free corner \(index)", file: file, line: line)
         }
         XCTAssertEqual(plan.raiseGroups.map(\.zone), golden.raise.map(\.region.rawValue), "\(name): raise zones",
                        file: file, line: line)
@@ -81,31 +76,9 @@ final class ArrangePlannerTests: XCTestCase {
         }
     }
 
-    /// Chat windows are never cut, and the others never cover a chat window's free corner.
-    func testOnlyOtherZonesAreCut() {
-        var cut = 0
-        for scenario in Sample.all {
-            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario, setup: scenario.setup), area: scenario.area,
-                                           gap: scenario.gap, setup: scenario.setup)
-            for target in plan.targets {
-                if ArrangeSetup.standard.zone(id: target.zone)?.keepsInReach == true {
-                    XCTAssertEqual(target.trimmed, target.frame, scenario.name)
-                    continue
-                }
-                if target.trimmed != target.frame { cut += 1 }
-                for corner in plan.protected {
-                    XCTAssertFalse(target.trimmed.contains(CGPoint(x: corner.midX, y: corner.midY)),
-                                   "\(scenario.name): window \(target.id) covers a chat window's free corner")
-                }
-            }
-        }
-        XCTAssertGreaterThan(cut, 0, "no window was cut in any scenario")
-    }
-
     func testAnEmptyScreenHasAnEmptyPlan() {
         let plan = ArrangePlanner.plan(entries: [], area: Sample.large, gap: 8)
         XCTAssertTrue(plan.targets.isEmpty)
-        XCTAssertTrue(plan.protected.isEmpty)
         XCTAssertTrue(plan.raiseGroups.isEmpty)
     }
 

@@ -17,7 +17,9 @@ final class ZoneSampleTests: XCTestCase {
     func testResetGivesStandardAndRemovesBothKeys() throws {
         let defaults = try defaults()
         // A changed setup and a leftover old choice, as an older copy of the app could leave.
-        ArrangeSetup.standard.deletingZone(id: "topRight").save(to: defaults)
+        var changed = ArrangeSetup.standard
+        changed.zones[0].name = "Browsers"
+        changed.save(to: defaults)
         defaults.set(["com.example.app": "topRight"], forKey: LegacyRegion.defaultsKey)
         XCTAssertNotNil(defaults.data(forKey: ArrangeSetup.defaultsKey))
         XCTAssertNotEqual(ArrangeSetup.load(from: defaults), .standard)
@@ -87,8 +89,10 @@ final class ZoneSampleTests: XCTestCase {
     }
 
     func testSampleFollowsTheSetup() {
-        let sample = ZoneSample.make(setup: ArrangeSetup.standard.deletingZone(id: "topRight"))
-        XCTAssertEqual(sample.blocks.map(\.zone.id), ["topLeft", "bottomLeft", "bottomRight", "middle"])
+        var setup = ArrangeSetup.standard
+        setup.zones.swapAt(0, 1)
+        let sample = ZoneSample.make(setup: setup)
+        XCTAssertEqual(sample.blocks.map(\.zone.id).prefix(2), ["topRight", "topLeft"])
         XCTAssertEqual(ZoneSample.make(setup: .standard), ZoneSample.make(setup: .standard))
     }
 
@@ -101,7 +105,8 @@ final class ZoneSampleTests: XCTestCase {
                     let zone = Zone(id: "test", name: "Test", anchor: anchor, room: room, layout: layout,
                                     takes: [.other], otherAppsSize: .medium)
                     let sample = ZoneSample.make(setup: ArrangeSetup(zones: [zone]))
-                    XCTAssertEqual(sample.blocks.count, 1, "\(anchor) \(room) \(layout)")
+                    // The other places get empty zones of their own (`onePerPlace`).
+                    XCTAssertEqual(sample.blocks.count, 9, "\(anchor) \(room) \(layout)")
                     for window in sample.blocks.flatMap(\.windows) {
                         XCTAssertTrue(screen.contains(window), "\(anchor) \(room) \(layout) \(window)")
                     }

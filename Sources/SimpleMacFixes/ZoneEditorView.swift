@@ -2,13 +2,13 @@ import AppKit
 import ArrangeWindowsFeature
 import SwiftUI
 
-/// The Zones window's content: All Apps and the list of zones down the left. All Apps shows one
-/// table of every app with its zone and its size, and the zone that takes every other app. A zone
-/// shows, to the right of the list, at the top, the live
-/// preview of the chosen zone's open windows, placed by the real planner (`LivePreview`), as large
-/// as its 45% of the height allows; under it the apps of the zone on the left (a Main and around
-/// zone stacks its Main and Around lists, so each row is one line) and the form for the chosen
-/// zone on the right; Restore Defaults and Arrange Now along the bottom. Every change goes
+/// The Zones window's content. At the top, on the left, every zone at its place on a screen
+/// (`ZoneOverview`, the owner's request in place of a sidebar): each shows its layout's small
+/// drawing and the icons of its apps; a click opens that zone, and an app icon dragged onto
+/// another zone moves the app there. Beside it, the live preview of the chosen zone's open
+/// windows, placed by the real planner (`LivePreview`). Under them the apps of the chosen zone
+/// on the left (a Main and around zone stacks its Main and Around lists, so each row is one
+/// line) and its form on the right; Restore Defaults and Arrange Now along the bottom. Every change goes
 /// through `ZoneEditorModel` and is saved at once (`FeatureController.arrangeSetup`). System
 /// controls and colours only, so it reads in light and dark mode.
 @MainActor
@@ -19,7 +19,6 @@ struct ZoneEditorView: View {
     @State private var screen: ZonePreviewScreen = .thisScreen
     @State private var selectedApp: String?
     @State private var showsAddApp = false
-    @State private var deletion: (id: Zone.ID, note: ZoneEditorModel.DeletionNote)?
     @State private var confirmsRestore = false
     @StateObject private var openWindows = OpenWindowsSource()
     @Environment(\.controlActiveState) private var activeState
@@ -34,38 +33,24 @@ struct ZoneEditorView: View {
 
     private var zone: Zone { model.selectedZone }
 
-    /// The preview's share of the window's height, and the width of the form beside the apps.
+    /// The preview's share of the window's height, and the width of the apps beside the form
+    /// (the owner's request: the apps need no more; the form takes the rest).
     private static let previewShare: CGFloat = 0.45
-    private static let formWidth: CGFloat = 580
+    private static let appsWidth: CGFloat = 420
 
     var body: some View {
-        HStack(spacing: 0) {
-            zoneList
-                .frame(width: 170)
-            Divider()
-            zonePage
-        }
-        .frame(minWidth: ZoneEditorWindowController.leastSize.width,
-               minHeight: ZoneEditorWindowController.leastSize.height)
+        zonePage
+        .frame(width: ZoneEditorWindowController.size.width, height: ZoneEditorWindowController.size.height)
         // A change from outside, such as Reset Settings, shows here too.
         .onReceive(features.objectWillChange) { _ in
             DispatchQueue.main.async { syncFromSettings() }
         }
-        .onAppear { syncFromSettings(); openWindows.read() }
+        // A saved Boat and oars zone with no boat gets one when the window opens.
+        .onAppear { syncFromSettings(); edit { _ in }; openWindows.read() }
         // The open windows are read again when the window comes to the front, and every 2 s while it is.
         .onChange(of: activeState) { _, state in if state == .key { openWindows.read() } }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             if activeState == .key { openWindows.read() }
-        }
-        .alert(deletion?.note.title ?? "", isPresented: Binding(get: { deletion != nil },
-                                                                 set: { if !$0 { deletion = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let id = deletion?.id { edit { $0.deleteZone(id: id) } }
-                deletion = nil
-            }
-            Button("Cancel", role: .cancel) { deletion = nil }
-        } message: {
-            Text(deletion?.note.message ?? "")
         }
         .alert("Restore the zones?", isPresented: $confirmsRestore) {
             Button("Restore Defaults", role: .destructive) { edit { $0.restoreDefaults() } }
@@ -84,12 +69,12 @@ struct ZoneEditorView: View {
                 Divider()
                 HStack(alignment: .top, spacing: 0) {
                     appsArea
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(width: Self.appsWidth)
+                        .frame(maxHeight: .infinity)
                     Divider()
                     zoneForm
                         .padding(16)
-                        .frame(width: Self.formWidth, alignment: .topLeading)
-                        .frame(maxHeight: .infinity, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 Divider()
                 buttonBar
@@ -99,10 +84,12 @@ struct ZoneEditorView: View {
 
     // MARK: Editing
 
-    /// Applies one change to the model and saves the zones when they changed.
-    private func edit(_ change: (inout ZoneEditorModel) -> Void) {
+    /// Applies one change to the model and saves the zones when they changed. Every Boat and oars
+    /// zone then has a boat (`ensureBoats`); `movedToOars` is an app the change just sent to Oars.
+    private func edit(movedToOars: String? = nil, _ change: (inout ZoneEditorModel) -> Void) {
         var updated = model
         change(&updated)
+        updated.ensureBoats(installed: features.installedApps, except: movedToOars)
         guard updated != model else { return }
         model = updated
         if updated.setup != features.arrangeSetup { features.arrangeSetup = updated.setup }
@@ -115,7 +102,7 @@ struct ZoneEditorView: View {
         defaults.set(model.selectedID, forKey: ZoneEditorWindowController.zoneKey)
     }
 
-    /// Apps dropped on a zone in the list: each moves to that zone (`moveApp`). Only the app rows
+    /// Apps dropped on a zone in the overview: each moves to that zone (`moveApp`). Only the apps
     /// of this window give a drop: text from another place that is not an app here is ignored.
     private func dropApps(_ identifiers: [String], on id: Zone.ID) -> Bool {
         let known = Set(model.allAppIdentifiers(installed: features.installedApps).map { $0.lowercased() })
@@ -131,81 +118,45 @@ struct ZoneEditorView: View {
         if current != model.setup { model.replace(with: current) }
     }
 
-    // MARK: Zone list
-
-    private var zoneList: some View {
-        VStack(spacing: 0) {
-            List(selection: Binding(get: { model.selectedID as String? },
-                                    set: { id in if let id { choosePage(id) } })) {
-                Section("Zones") {
-                    ForEach(model.setup.zones) { zone in
-                        // A drop of an app row on a zone moves the app to that zone.
-                        ZoneDropTarget(onDrop: { dropApps($0, on: zone.id) }) {
-                            Label {
-                                Text(zone.name).lineLimit(1)
-                            } icon: {
-                                PlaceGlyph(anchor: zone.anchor, room: zone.room)
-                            }
-                        }
-                        .tag(zone.id)
-                    }
-                    .onMove { source, destination in edit { $0.moveZones(from: source, to: destination) } }
-                }
-            }
-            .listStyle(.sidebar)
-            Divider()
-            HStack(spacing: 2) {
-                Button { edit { $0.addZone() } } label: { Image(systemName: "plus") }
-                    .help("Add a zone")
-                    .accessibilityLabel("Add zone")
-                Button {
-                    let id = model.selectedID
-                    deletion = model.deletionNote(for: id).map { (id, $0) }
-                } label: { Image(systemName: "minus") }
-                    .help("Delete the chosen zone")
-                    .accessibilityLabel("Delete zone")
-                    .disabled(!model.canDeleteZone)
-                Spacer()
-            }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            Text("The zone of the window you are using comes in front. Of the others, zones lower in the list come in front.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-        }
-    }
-
     // MARK: How the zone looks: the form and the preview
 
     private var thisScreenSize: CGSize? {
         NSScreen.screens.first?.visibleFrame.size
     }
 
-    /// The preview with its screen menu above it. The picture keeps the screen's shape and is as
-    /// large as the room allows, centred. The line that says what it shows sits beside the title.
+    /// Every zone on the left, the chosen zone's preview on the right, each in the shape of the
+    /// screen chosen in the menu, as large as the room allows.
     private var previewArea: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Text("Preview").font(.headline)
-                Text("This zone only: your open windows, placed as Arrange Now would place them. Faint windows show the places that are left.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help("This zone only: your open windows, placed as Arrange Now would place them. Faint windows show the places that are left.")
-                Spacer(minLength: 0)
-                Picker("Screen", selection: $screen) {
-                    ForEach(ZonePreviewScreen.allCases, id: \.self) { Text($0.title).tag($0) }
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("Zones").font(.headline)
+                    Spacer(minLength: 0)
                 }
-                .labelsHidden()
-                .fixedSize()
+                ZoneOverview(setup: model.setup, screen: previewScreen, selected: model.selectedID,
+                             catchAll: model.catchAllID,
+                             apps: { model.overviewApps(in: $0, installed: features.installedApps) },
+                             appName: { [names = appNames] in AppDisplay.name(for: $0, installed: names).name },
+                             choose: choosePage,
+                             dropApps: dropApps,
+                             takeEveryOtherApp: { id in edit { $0.setCatchAll(id) } })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            LivePreview(setup: model.setup, screen: previewScreen, windows: openWindows.windows,
-                        selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } })
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("Preview").font(.headline)
+                    Spacer(minLength: 0)
+                    Picker("Screen", selection: $screen) {
+                        ForEach(ZonePreviewScreen.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                LivePreview(setup: model.setup, screen: previewScreen, windows: openWindows.windows,
+                            selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 16)
@@ -214,71 +165,104 @@ struct ZoneEditorView: View {
 
     private var previewScreen: CGRect { screen.area(thisScreen: thisScreenSize) }
 
-    /// The settings in groups with headings, so it is clear what applies to what. Left: Zone (Name,
-    /// Place, Layout, Keep in reach). Right, for Main and around only: Main windows (Main slots)
-    /// above Around windows (Start at, Direction, Overlap, Size). Overlap and Size are menus of
+    /// The settings in groups with headings, so it is clear what applies to what (the owner's
+    /// layout): Zone (Name and Layout) across the top; for Boat and oars only, Boats (Number of boats, Boat layout as
+    /// tiles, Boat sort order) under it on the left and Oars (Start at, Direction, Overlap, Size) on the right. Overlap and Size are menus of
     /// percentages in steps of 5%. Spacing is internal (see AGENTS.md).
     private var zoneForm: some View {
         let zone = zone
-        return HStack(alignment: .top, spacing: 16) {
-            FormGroup("Zone") {
-                FormRow("Name") {
+        return VStack(alignment: .leading, spacing: 14) {
+            // The zone across the top (the owner's request), the boats and the oars under it.
+            // The zone across the top (the owner's sketch): its name on the heading's line, and
+            // the Layout tiles under it.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Text("Zone").font(.headline)
+                    Text("Name")
                     NameField(name: zone.name, zoneID: zone.id) { id, name in edit { $0.rename(id: id, to: name) } }
+                        .frame(width: 250)
                 }
-                FormRow("Place", alignment: .top) {
-                    PlaceGrid(selected: zone.anchor) { anchor in edit { $0.setAnchor(anchor, for: zone.id) } }
-                }
-                FormRow("Layout", alignment: .top, note: ZoneLayoutKind.detail(of: zone.layout, at: zone.anchor)) {
-                    LayoutTiles(layout: zone.layout, anchor: zone.anchor) { kind in
+                FormRow("Layout", alignment: .top) {
+                    LayoutTiles(layout: zone.layout, anchor: zone.anchor, firstPlace: zone.firstPlace) { kind in
                         edit { $0.setLayout(kind, for: zone.id) }
                     }
                 }
-                // At a corner place, Diagonal steps across the corner or out of it.
-                if zone.anchor.corner != nil, zone.layout.kind == .diagonal {
-                    FormRow("Steps") {
-                        Picker("Steps", selection: Binding(get: { zone.layout == .cornerSteps },
-                                                           set: { across in edit { $0.setStepsAcrossCorner(across, for: zone.id) } })) {
-                            Text("Across the corner").tag(true)
-                            Text("Out of the corner").tag(false)
+            }
+            if zone.layout.kind == .diagonal {
+                // The Diagonal zone's own settings, like the Boats group (the owner's request).
+                FormGroup("Windows") {
+                    // At a corner place, the steps go across the corner or out of it.
+                    if zone.anchor.corner != nil {
+                        FormRow("Window layout", alignment: .top) {
+                            StepsTiles(across: zone.layout == .cornerSteps, anchor: zone.anchor,
+                                       firstPlace: zone.firstPlace) { across in
+                                edit { $0.setStepsAcrossCorner(across, for: zone.id) }
+                            }
+                        }
+                        .help("Each window touches the corner, or the windows step out of the corner towards the middle.")
+                    }
+                    FormRow("Window sort order") {
+                        Picker("Window sort order", selection: Binding(get: { zone.firstPlace },
+                                                                       set: { first in edit { $0.setFirstPlace(first, for: zone.id) } })) {
+                            ForEach(FirstPlace.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
                         .fixedSize()
                     }
+                    .help("The first app in the list is in front, at the top or at the bottom. The others go behind it in the list's order.")
                 }
-                FormRow("Keep in reach", note: "A part always shows.") {
-                    Toggle("Keep in reach", isOn: Binding(get: { zone.keepsInReach },
-                                                          set: { keeps in edit { $0.setKeepsInReach(keeps, for: zone.id) } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                FormRow("Every other app", note: "Apps no zone takes go here.") {
-                    Toggle("Every other app", isOn: Binding(get: { model.catchAllID == zone.id },
-                                                            set: { on in if on { edit { $0.setCatchAll(zone.id) } } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            VStack(alignment: .leading, spacing: 14) {
-                if case .mainAndAround(let values) = zone.layout {
-                    FormGroup("Main windows") {
-                        FormRow("Main slots", note: "Side by side, each with its own round.") {
-                            Picker("Main slots", selection: Binding(get: { values.mainSlots },
-                                                                    set: { slots in edit { $0.setMainSlots(slots, for: zone.id) } })) {
-                                ForEach(Array(MainAndAround.mainSlotsRange), id: \.self) { Text("\($0)").tag($0) }
+            if case .mainAndAround(let values) = zone.layout {
+                HStack(alignment: .top, spacing: 16) {
+                    FormGroup("Boats") {
+                        FormRow("Number") {
+                            // A slider of 1, 2, 3 (the owner's request), with the numbers under it.
+                            VStack(spacing: 0) {
+                                Slider(value: Binding(get: { Double(values.mainSlots) },
+                                                      set: { value in
+                                                          let slots = Int(value.rounded())
+                                                          guard slots != values.mainSlots else { return }
+                                                          edit { $0.setMainSlots(slots, for: zone.id) }
+                                                      }),
+                                       in: Double(MainAndAround.mainSlotsRange.lowerBound)...Double(MainAndAround.mainSlotsRange.upperBound),
+                                       step: 1)
+                                .labelsHidden()
+                                .accessibilityLabel("Number of boats")
+                                HStack(spacing: 0) {
+                                    ForEach(Array(MainAndAround.mainSlotsRange), id: \.self) { number in
+                                        if number != MainAndAround.mainSlotsRange.lowerBound { Spacer(minLength: 0) }
+                                        Text("\(number)")
+                                            .font(.caption)
+                                            .foregroundStyle(number == values.mainSlots ? Color.primary : Color.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 6)
+                            }
+                            .frame(width: 140)
+                        }
+                        .help("How many boats this zone has, side by side, each with its own oars. More boat apps stack on the last boat.")
+                        FormRow("Boat layout", alignment: .top) {
+                            StackTiles(stack: values.stack, firstBoat: values.firstBoat) { stack in
+                                edit { $0.setStack(stack, for: zone.id) }
+                            }
+                        }
+                        .help("How the boats stack: in a straight line, or each one a step to the side. Boat sort order sets which end is first.")
+                        FormRow("Boat sort order") {
+                            Picker("Boat sort order", selection: Binding(get: { values.firstBoat },
+                                                                         set: { first in edit { $0.setFirstBoat(first, for: zone.id) } })) {
+                                ForEach(FirstPlace.allCases, id: \.self) { Text($0.title).tag($0) }
                             }
                             .labelsHidden()
                             .pickerStyle(.segmented)
                             .fixedSize()
                         }
+                        .help("The first boat in the Boat list is in front, at the top or at the bottom. The others go behind it in the list's order.")
                     }
-                    FormGroup("Around windows") {
-                        FormRow("Start at", alignment: .top, note: "Where Around 1 goes.") {
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    FormGroup("Oars") {
+                        FormRow("Start at", alignment: .top, note: "Where Oar 1 goes.") {
                             StartGrid(selected: values.start) { start in edit { $0.setStart(start, for: zone.id) } }
                         }
                         FormRow("Direction") {
@@ -288,21 +272,24 @@ struct ZoneEditorView: View {
                             }
                             .labelsHidden()
                         }
-                        FormRow("Overlap", note: "The part over the main window.") {
+                        FormRow("Overlap") {
                             StepMenu(label: "Overlap", steps: .cover, value: values.overlap) { value in
                                 edit { $0.setCover(value, for: zone.id) }
                             }
                         }
-                        FormRow("Size", note: "As a share of the main window.") {
+                        .help("How much of each oar lies over the boat.")
+                        FormRow("Size") {
                             StepMenu(label: "Size", steps: .aroundSize, value: values.aroundShare) { value in
                                 edit { $0.setSize(value, for: zone.id) }
                             }
                         }
+                        .help("The largest an oar can be, as a share of the boat.")
                     }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     // MARK: Apps and buttons
@@ -364,11 +351,6 @@ struct ZoneEditorView: View {
                     .accessibilityLabel("Let app sort itself")
                     .disabled(selectedApp == nil || !zone.apps.contains { $0.bundleIdentifier == selectedApp })
                 Spacer()
-                Text(zone.layout.kind == .mainAndAround
-                     ? "Drag an app to change its order, to move it between Main and Around, or onto a zone to move it there."
-                     : "Drag an app to change its order, or onto a zone to move it there.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .padding(.top, 6)
@@ -431,17 +413,15 @@ struct ZoneEditorView: View {
         let zone = zone
         func drop(_ items: [String], before destination: Int) -> Bool {
             guard let identifier = items.first else { return false }
-            edit { $0.moveAppToColumn(identifier, role: role, before: destination, in: zone.id,
-                                      installed: features.installedApps, openRanks: ranks) }
+            edit(movedToOars: role == .around ? identifier : nil) {
+                $0.moveAppToColumn(identifier, role: role, before: destination, in: zone.id,
+                                   installed: features.installedApps, openRanks: ranks)
+            }
             return true
         }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(role.title).font(.subheadline.weight(.semibold))
-                Text(role.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             List(selection: $selectedApp) {
                 ForEach(Array(rows.enumerated()), id: \.element) { position, identifier in
@@ -569,16 +549,6 @@ private struct DotGrid<Item: Equatable>: View {
     }
 }
 
-/// The nine places as a 3 × 3 grid of round buttons.
-private struct PlaceGrid: View {
-    let selected: ZoneAnchor
-    let choose: (ZoneAnchor) -> Void
-
-    var body: some View {
-        DotGrid(items: ZoneAnchor.gridOrder.map { Optional($0) }, selected: selected, title: \.title, choose: choose)
-    }
-}
-
 /// The 8 starts of the round of around windows: the places of the grid without the middle.
 private struct StartGrid: View {
     let selected: AroundStart
@@ -592,40 +562,6 @@ private struct StartGrid: View {
 
     var body: some View {
         DotGrid(items: Self.order, selected: selected, title: \.title, choose: choose)
-    }
-}
-
-/// A small screen with the zone's room and place, beside its name in the list.
-private struct PlaceGlyph: View {
-    let anchor: ZoneAnchor
-    let room: ZoneRoom
-
-    var body: some View {
-        let size = CGSize(width: 18, height: 12)
-        let rect: CGRect = {
-            let whole = CGRect(origin: .zero, size: size)
-            return room.rect(in: whole)
-        }()
-        let dot: CGFloat = 4
-        let x: CGFloat = switch anchor {
-        case .topLeft, .left, .bottomLeft: rect.minX + 1
-        case .top, .middle, .bottom: rect.midX - dot / 2
-        case .topRight, .right, .bottomRight: rect.maxX - dot - 1
-        }
-        let y: CGFloat = switch anchor {
-        case .topLeft, .top, .topRight: rect.minY + 1
-        case .left, .middle, .right: rect.midY - dot / 2
-        case .bottomLeft, .bottom, .bottomRight: rect.maxY - dot - 1
-        }
-        return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 2).strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1)
-            Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: rect.width, height: rect.height)
-                .offset(x: rect.minX, y: rect.minY)
-            RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.75)).frame(width: dot, height: dot)
-                .offset(x: x, y: y)
-        }
-        .frame(width: size.width, height: size.height)
-        .accessibilityHidden(true)
     }
 }
 
@@ -720,8 +656,8 @@ private struct DropRow<Content: View>: View {
     }
 }
 
-/// A zone in the list on the left that takes a drop of app rows, with the accent colour behind it
-/// while a drag is over it.
+/// A zone in the overview that takes a drop of apps, with the accent colour behind it while a
+/// drag is over it.
 private struct ZoneDropTarget<Content: View>: View {
     let onDrop: ([String]) -> Bool
     @ViewBuilder let content: Content
@@ -901,6 +837,7 @@ private enum AppDisplay {
 private struct LayoutTiles: View {
     let layout: ZoneLayout
     let anchor: ZoneAnchor
+    let firstPlace: FirstPlace
     private var selected: ZoneLayoutKind { layout.kind }
     let choose: (ZoneLayoutKind) -> Void
 
@@ -909,8 +846,9 @@ private struct LayoutTiles: View {
             ForEach(ZoneLayoutKind.allCases, id: \.self) { kind in
                 Button { choose(kind) } label: {
                     VStack(spacing: 3) {
-                        LayoutGlyph(kind: kind, across: layout == .cornerSteps, anchor: anchor, isSelected: kind == selected)
-                            .frame(width: 52, height: 38)
+                        LayoutGlyph(kind: kind, across: layout == .cornerSteps, anchor: anchor, firstPlace: firstPlace,
+                                    isSelected: kind == selected)
+                            .frame(width: 54, height: 38)
                             .padding(4)
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(kind == selected ? Color.accentColor.opacity(0.18) : Color.clear))
@@ -936,17 +874,133 @@ private struct LayoutTiles: View {
     }
 }
 
+/// The boat layouts as small tiles, like the zone's Layout tiles (the owner's request: icons):
+/// three boats in a straight line, or each a step to the side, drawn in the chosen sort order (the first
+/// boat in front, at the top or at the bottom).
+private struct StackTiles: View {
+    let stack: BoatStack
+    let firstBoat: FirstPlace
+    let choose: (BoatStack) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(BoatStack.allCases, id: \.self) { kind in
+                let isSelected = kind == stack
+                Button { choose(kind) } label: {
+                    VStack(spacing: 3) {
+                        StackGlyph(stack: kind, firstBoat: firstBoat, isSelected: isSelected)
+                            .frame(width: 44, height: 32)
+                            .padding(4)
+                            .background(RoundedRectangle(cornerRadius: 6)
+                                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear))
+                            .overlay(RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35),
+                                              lineWidth: isSelected ? 2 : 1))
+                        Text(kind.title)
+                            .font(.caption2)
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .fixedSize()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(kind.title)
+                .accessibilityLabel(kind.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// The Diagonal steps at a corner place as small tiles, like the Boat layout tiles: across the
+/// corner or out of it, drawn in the chosen sort order.
+private struct StepsTiles: View {
+    let across: Bool
+    let anchor: ZoneAnchor
+    let firstPlace: FirstPlace
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach([true, false], id: \.self) { kind in
+                let isSelected = kind == across
+                let title = kind ? "Across the corner" : "Out of the corner"
+                Button { choose(kind) } label: {
+                    VStack(spacing: 3) {
+                        LayoutGlyph(kind: .diagonal, across: kind, anchor: anchor, firstPlace: firstPlace,
+                                    isSelected: isSelected)
+                            .frame(width: 44, height: 32)
+                            .padding(4)
+                            .background(RoundedRectangle(cornerRadius: 6)
+                                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear))
+                            .overlay(RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35),
+                                              lineWidth: isSelected ? 2 : 1))
+                        Text(title)
+                            .font(.caption2)
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .fixedSize()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(title)
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// Three boats in one stack, on whole points like `LayoutGlyph`: the first in front.
+private struct StackGlyph: View {
+    let stack: BoatStack
+    let firstBoat: FirstPlace
+    let isSelected: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let accent = isSelected ? Color.accentColor : Color.secondary
+            let count = 3
+            let stepX: CGFloat = stack == .diagonal ? 0.14 : 0
+            let stepY: CGFloat = 0.16
+            let width = 1 - stepX * CGFloat(count - 1), height = 1 - stepY * CGFloat(count - 1)
+            // Slot 0 is the top. The first boat is in front: drawn last.
+            let slots = (0..<count).map { k in
+                CGRect(x: CGFloat(k) * stepX, y: CGFloat(k) * stepY, width: width, height: height)
+            }
+            let backToFront = firstBoat == .top ? Array(slots.reversed()) : slots
+            for (index, unit) in backToFront.enumerated() {
+                let minX = (unit.minX * (size.width - 1)).rounded(), minY = (unit.minY * (size.height - 1)).rounded()
+                let maxX = (unit.maxX * (size.width - 1)).rounded(), maxY = (unit.maxY * (size.height - 1)).rounded()
+                let rect = CGRect(x: minX + 0.5, y: minY + 0.5, width: maxX - minX, height: maxY - minY)
+                let shape = Path(roundedRect: rect, cornerRadius: 2)
+                let isFront = index == backToFront.count - 1
+                context.fill(shape, with: .color(Color(nsColor: .controlBackgroundColor)))
+                context.fill(shape, with: .color(accent.opacity(isFront ? 0.45 : 0.18)))
+                context.stroke(shape, with: .color(accent.opacity(isFront ? 1 : 0.7)), lineWidth: 1)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A drawing of one layout: windows as small rectangles, back to front, in a unit square.
 /// Diagonal at a corner place steps into that corner; elsewhere it goes down and to the right.
+/// Main and around shows the main window over four windows on its corners, and at a larger size
+/// also the two on its sides. Every edge sits on a whole point, so it stays sharp at any size
+/// (the owner found the first drawing blurred and untidy in the small zone overview).
 private struct LayoutGlyph: View {
     let kind: ZoneLayoutKind
     /// At a corner place: the steps run across the corner, else out of it.
     let across: Bool
     let anchor: ZoneAnchor
+    /// Diagonal: the first window, in front, is the highest or the lowest (Window sort order).
+    var firstPlace: FirstPlace = .bottom
     let isSelected: Bool
 
     /// The windows, back to front, as x, y, width and height in 0...1. The last is in front.
-    private var windows: [CGRect] {
+    private func windows(compact: Bool) -> [CGRect] {
         switch kind {
         case .diagonal:
             // Three windows in steps, in the same points as the planner (`WindowLayout`): a step
@@ -964,40 +1018,168 @@ private struct LayoutGlyph: View {
             case .topRight?, .bottomLeft?: points = [(2, 0), (1, 1), (0, 2)]
             default: points = [(0, 0), (1, 1), (2, 2)]
             }
-            let size = CGSize(width: 0.56, height: 0.52)
-            let frames = points.map { CGRect(x: CGFloat($0.x) * 0.22, y: CGFloat($0.y) * 0.24,
-                                             width: size.width, height: size.height) }
-            // The window nearest the zone's corner (or, across the corner, the last) is in front.
-            guard let corner = anchor.corner, !across else { return frames }
-            let point = CGPoint(x: corner == .topLeft || corner == .bottomLeft ? 0 : 1,
-                                y: corner == .topLeft || corner == .topRight ? 0 : 1)
-            func distance(_ rect: CGRect) -> CGFloat { hypot(rect.midX - point.x, rect.midY - point.y) }
-            return frames.sorted { distance($0) > distance($1) }
+            let frames = points.map { CGRect(x: CGFloat($0.x) * 0.2, y: CGFloat($0.y) * 0.2, width: 0.6, height: 0.6) }
+            // As the planner: the first window is in front, the highest or the lowest.
+            return firstPlace == .top ? frames.sorted { $0.minY > $1.minY } : frames.sorted { $0.minY < $1.minY }
         case .mainAndAround:
-            // The full round of six around windows behind a main window in the centre: the two
-            // sides further out, then the four corners (the owner's request: "show full 7").
-            return [CGRect(x: 0.0, y: 0.35, width: 0.3, height: 0.3),
-                    CGRect(x: 0.7, y: 0.35, width: 0.3, height: 0.3),
-                    CGRect(x: 0.12, y: 0.04, width: 0.3, height: 0.3),
-                    CGRect(x: 0.58, y: 0.04, width: 0.3, height: 0.3),
-                    CGRect(x: 0.12, y: 0.66, width: 0.3, height: 0.3),
-                    CGRect(x: 0.58, y: 0.66, width: 0.3, height: 0.3),
-                    CGRect(x: 0.27, y: 0.2, width: 0.46, height: 0.6)]
+            let corners = [CGRect(x: 0.08, y: 0.0, width: 0.34, height: 0.36),
+                           CGRect(x: 0.58, y: 0.0, width: 0.34, height: 0.36),
+                           CGRect(x: 0.08, y: 0.64, width: 0.34, height: 0.36),
+                           CGRect(x: 0.58, y: 0.64, width: 0.34, height: 0.36)]
+            let sides = [CGRect(x: 0.0, y: 0.32, width: 0.3, height: 0.36),
+                         CGRect(x: 0.7, y: 0.32, width: 0.3, height: 0.36)]
+            let main = CGRect(x: 0.24, y: 0.18, width: 0.52, height: 0.64)
+            return (compact ? [] : sides) + corners + [main]
         }
     }
 
     var body: some View {
         Canvas { context, size in
-            let stroke = isSelected ? Color.accentColor : Color.secondary
-            for (index, unit) in windows.enumerated() {
-                let rect = CGRect(x: unit.minX * size.width, y: unit.minY * size.height,
-                                  width: unit.width * size.width, height: unit.height * size.height)
-                let shape = Path(roundedRect: rect, cornerRadius: 2)
-                let isMain = kind == .mainAndAround && index == windows.count - 1
-                context.fill(shape, with: .color(Color(nsColor: .windowBackgroundColor)))
-                context.fill(shape, with: .color(stroke.opacity(isMain ? 0.35 : 0.15)))
-                context.stroke(shape, with: .color(stroke), lineWidth: 1)
+            let accent = isSelected ? Color.accentColor : Color.secondary
+            let units = windows(compact: size.width < 40)
+            let radius: CGFloat = size.width < 40 ? 1.5 : 2.5
+            for (index, unit) in units.enumerated() {
+                // Whole points, then half a point in, so a one-point line covers whole pixels.
+                let minX = (unit.minX * (size.width - 1)).rounded(), minY = (unit.minY * (size.height - 1)).rounded()
+                let maxX = (unit.maxX * (size.width - 1)).rounded(), maxY = (unit.maxY * (size.height - 1)).rounded()
+                let rect = CGRect(x: minX + 0.5, y: minY + 0.5, width: maxX - minX, height: maxY - minY)
+                let shape = Path(roundedRect: rect, cornerRadius: radius)
+                let isFront = index == units.count - 1
+                // An opaque fill, so a window hides the lines of the windows behind it.
+                context.fill(shape, with: .color(Color(nsColor: .controlBackgroundColor)))
+                context.fill(shape, with: .color(accent.opacity(isFront ? 0.45 : 0.18)))
+                context.stroke(shape, with: .color(accent.opacity(isFront ? 1 : 0.7)), lineWidth: 1)
             }
         }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Every zone at its place on a screen of the chosen shape, in a 3 × 3 grid (the owner's request,
+/// in place of a list of zones): each shows its name, a small drawing of its layout, the icons of
+/// its apps, which scroll when there are many, and at its top right the Every other app switch
+/// (the owner's request, in place of a switch in the form and an icon). Exactly one zone has it
+/// on: turning it on in a zone moves it there, and turning it off does nothing. A click opens a
+/// zone. An app icon, or a row of the apps list, dragged onto a zone moves the app there. Every
+/// icon and the switch have a tooltip.
+private struct ZoneOverview: View {
+    let setup: ArrangeSetup
+    let screen: CGRect
+    let selected: Zone.ID
+    let catchAll: Zone.ID
+    let apps: (Zone.ID) -> [String]
+    let appName: (String) -> String
+    let choose: (Zone.ID) -> Void
+    let dropApps: ([String], Zone.ID) -> Bool
+    let takeEveryOtherApp: (Zone.ID) -> Void
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(screen.width / max(screen.height, 1), contentMode: .fit)
+            .overlay {
+                Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                    ForEach(0..<3, id: \.self) { row in
+                        GridRow {
+                            ForEach(0..<3, id: \.self) { column in
+                                let anchor = ZoneAnchor.gridOrder[row * 3 + column]
+                                if let zone = setup.zones.first(where: { $0.anchor == anchor }) {
+                                    cell(zone)
+                                } else {
+                                    Color.clear
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(4)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.15))
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func cell(_ zone: Zone) -> some View {
+        let isSelected = zone.id == selected
+        let icons = apps(zone.id)
+        return ZoneDropTarget(onDrop: { dropApps($0, zone.id) }) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    LayoutGlyph(kind: zone.layout.kind, across: zone.layout == .cornerSteps, anchor: zone.anchor,
+                                firstPlace: zone.firstPlace,
+                                isSelected: isSelected)
+                        .frame(width: 24, height: 17)
+                    Text(zone.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    let tip = zone.id == catchAll
+                        ? "Every other app goes here: the apps that no zone takes. Turn it on in another zone to move them there."
+                        : "Turn on to add every other app here: the apps that no zone takes. Only one zone has this on."
+                    Toggle("Every other app", isOn: Binding(get: { zone.id == catchAll },
+                                                            set: { on in if on { takeEveryOtherApp(zone.id) } }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .help(tip)
+                        .overlay { ToolTip(text: tip) }
+                }
+                ScrollView(.vertical) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 22, maximum: 22), spacing: 4)],
+                              alignment: .leading, spacing: 4) {
+                        ForEach(icons, id: \.self) { identifier in
+                            Image(nsImage: AppDisplay.icon(for: identifier))
+                                .resizable()
+                                .frame(width: 22, height: 22)
+                                .help(appName(identifier))
+                                .draggable(identifier)
+                        }
+                    }
+                    // Room for the scroll bar, so it never covers an icon.
+                    .padding(.trailing, 12)
+                }
+                .scrollIndicators(.automatic)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.12),
+                                          lineWidth: isSelected ? 2 : 1)
+                    }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { choose(zone.id) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(zone.name)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { choose(zone.id) }
+    }
+}
+
+/// A tooltip that AppKit always shows, over a control whose SwiftUI tooltip did not show for the
+/// owner (the Every other app switch). It takes no clicks: they go to the control under it.
+/// (AppKit's own switch was tried: on this macOS it is 54 × 24 points at every control size, too
+/// large for a zone's header.)
+private struct ToolTip: NSViewRepresentable {
+    let text: String
+
+    final class View: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> View { View() }
+
+    func updateNSView(_ view: View, context: Context) {
+        view.toolTip = text
     }
 }

@@ -178,6 +178,9 @@ struct SettingsView: View {
                     .padding(.leading, 20)
                     .disabled(!features.isActive(.greenButtonMaximize))
                 }
+                if feature == .fitDock {
+                    dockMagnificationPicker
+                }
                 if isLastInArea(feature, of: group) {
                     conflictNote(for: feature.conflictArea,
                                  active: Feature.allCases.contains { $0.conflictArea == feature.conflictArea && features.isActive($0) })
@@ -186,6 +189,26 @@ struct SettingsView: View {
         } header: {
             heading(group.title, group.detail)
         }
+    }
+
+    /// 1 is Off; the largest choice depends on the Dock's size, since the Dock can grow an
+    /// icon to 128 points at most.
+    private var dockMagnificationPicker: some View {
+        let choices = FitDockFeature.magnificationChoices(tileSize: FitDockFeature.currentTileSize() ?? 48)
+        let shown = min(features.dockMagnification, choices.last ?? 1)
+        return Picker(selection: Binding(
+            get: { choices.min { abs($0 - shown) < abs($1 - shown) } ?? 1 },
+            set: { features.dockMagnification = $0 }
+        )) {
+            ForEach(choices, id: \.self) { factor in
+                Text(factor <= 1 ? "Off" : String(format: "%.1f×", factor)).tag(factor)
+            }
+        } label: {
+            Text("Magnification")
+            Text("How much the icon under the pointer grows, as a multiple of the Dock's size.")
+        }
+        .padding(.leading, 20)
+        .disabled(!features.isActive(.fitDock))
     }
 
     @ViewBuilder

@@ -29,8 +29,6 @@ extension LegacyRegion {
         }
     }
 
-    var isPriority: Bool { self == .bottomRight }
-
     var windowSize: CGSize {
         switch self {
         case .bottomRight: CGSize(width: 768, height: 576)
@@ -113,12 +111,10 @@ final class WindowLayoutTests: XCTestCase {
             let inner = screen.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
             for count in 1...8 {
                 var framesByRegion: [LegacyRegion: [CGRect]] = [:]
-                var free: [CGRect] = []
                 for region in LegacyRegion.allCases {
                     let sizes = appSizes(count, on: screen.size, region: region)
                     let slots = WindowLayout.slots(count: count, size: largest(sizes), region: region, in: screen)
                     framesByRegion[region] = zip(sizes, slots).map { WindowLayout.frame(of: $0, in: $1) }
-                    if region.isPriority { free = slots.map(\.freeArea) }
                 }
                 for (region, frames) in framesByRegion {
                     for (index, frame) in frames.enumerated() {
@@ -130,17 +126,6 @@ final class WindowLayoutTests: XCTestCase {
                         }
                         XCTAssertTrue(hasFreeCorner, "\(screen.size) \(region) window \(index) of \(count) has no part to click")
                     }
-                }
-                // Chat stays in reach from every other region, and the cut leaves the others usable.
-                let untrimmed = Array(framesByRegion.filter { !$0.key.isPriority }.values.joined())
-                let others = untrimmed.map { WindowLayout.trim($0, avoiding: free) }
-                for area in free {
-                    let point = CGPoint(x: area.midX, y: area.midY)
-                    XCTAssertFalse(others.contains { $0.contains(point) }, "\(screen.size) \(count): chat covered")
-                }
-                for (before, after) in zip(untrimmed, others) {
-                    XCTAssertGreaterThan(after.width * after.height, before.width * before.height * 0.6,
-                                         "\(screen.size) \(count): \(before) cut to \(after)")
                 }
             }
         }
@@ -214,34 +199,6 @@ final class WindowLayoutTests: XCTestCase {
                 }
             }
         }
-    }
-
-    func testChatStaysInReachWhicheverWindowIsInFront() {
-        for count in 1...8 {
-            let chatSizes = Array(repeating: AppShape.chat.size, count: count)
-            let chat = WindowLayout.slots(count: count, size: AppShape.chat.size, region: .bottomRight, in: area)
-            let free = chat.map(\.freeArea)
-            var others: [CGRect] = []
-            for region in LegacyRegion.allCases where !region.isPriority {
-                others += layout(sizes(6, seed: count), region: region, in: area)
-                    .map { WindowLayout.trim($0, avoiding: free) }
-            }
-            let chatFrames = zip(chatSizes, chat).map { WindowLayout.frame(of: $0, in: $1) }
-            for (index, slot) in chat.enumerated() {
-                let point = CGPoint(x: slot.freeArea.midX, y: slot.freeArea.midY)
-                XCTAssertTrue(chatFrames[index].contains(point))
-                let covering = (others + chatFrames.enumerated().filter { $0.offset != index }.map(\.element))
-                    .filter { $0.contains(point) }
-                XCTAssertTrue(covering.isEmpty, "chat window \(index) of \(count) is covered by \(covering)")
-            }
-        }
-    }
-
-    func testTrimKeepsTheLargestPart() {
-        let frame = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let trimmed = WindowLayout.trim(frame, avoiding: [CGRect(x: 900, y: 700, width: 48, height: 32)])
-        XCTAssertEqual(trimmed, CGRect(x: 0, y: 0, width: 900, height: 800))
-        XCTAssertEqual(WindowLayout.trim(frame, avoiding: [CGRect(x: 2000, y: 0, width: 10, height: 10)]), frame)
     }
 
     /// Points along a window's edges that, when outside every other window, show it.

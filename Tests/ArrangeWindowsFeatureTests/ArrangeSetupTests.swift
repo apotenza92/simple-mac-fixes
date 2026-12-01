@@ -77,14 +77,21 @@ final class ArrangeSetupTests: XCTestCase {
 
     // MARK: The standard setup
 
-    func testStandardHasTheFiveOldRegions() {
+    func testStandardHasTheFiveOldRegionsAndAZoneAtEveryPlace() {
         // Back to front, as the arranger raises them.
-        XCTAssertEqual(ArrangeSetup.standard.zones.map(\.id), ["topLeft", "topRight", "bottomLeft", "bottomRight", "middle"])
-        XCTAssertEqual(Set(ArrangeSetup.standard.zones.map(\.id)), Set(LegacyRegion.allCases.map(\.rawValue)))
+        XCTAssertEqual(ArrangeSetup.standard.zones.map(\.id),
+                       ["topLeft", "topRight", "bottomLeft", "bottomRight", "top", "left", "right", "bottom", "middle"])
+        XCTAssertEqual(ArrangeSetup.standard.zones.map(\.anchor).sorted { $0.rawValue < $1.rawValue },
+                       ZoneAnchor.allCases.sorted { $0.rawValue < $1.rawValue })
+        XCTAssertEqual(ArrangeSetup.standard, ArrangeSetup.standard.normalized())
+        // The four edges take no apps, so the five old regions sort every app as before.
+        for id in ["top", "left", "right", "bottom"] {
+            XCTAssertEqual(ArrangeSetup.standard.zone(id: id)?.takes, [], id)
+            XCTAssertEqual(ArrangeSetup.standard.zone(id: id)?.apps, [], id)
+        }
         for region in LegacyRegion.allCases {
             guard let zone = ArrangeSetup.standard.zone(id: region.rawValue) else { return XCTFail(region.rawValue) }
             XCTAssertEqual(zone.name, region.title)
-            XCTAssertEqual(zone.keepsInReach, region.isPriority, region.rawValue)
             XCTAssertEqual(zone.otherAppsSize.size, region.windowSize, region.rawValue)
             XCTAssertEqual(zone.anchor.corner, region.corner, region.rawValue)
             XCTAssertEqual(zone.room, .wholeScreen)
@@ -205,13 +212,28 @@ final class ArrangeSetupTests: XCTestCase {
 
     // MARK: Storage
 
+    /// Keep in reach was removed: a setup saved with it loads as before, without it.
+    func testASetupSavedWithKeepInReachStillLoads() throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ArrangeSetup.standard)) as? [String: Any])
+        var zones = try XCTUnwrap(json["zones"] as? [[String: Any]])
+        for index in zones.indices {
+            zones[index]["keepsInReach"] = zones[index]["id"] as? String == "bottomRight"
+            // Saved before the Diagonal sort order: loads with the first window at the bottom.
+            zones[index]["firstPlace"] = nil
+        }
+        json["zones"] = zones
+        let data = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), .standard)
+    }
+
     func testCodableRoundTrip() throws {
         var setup = ArrangeSetup.standard
         setup.zones[0].layout = .diagonal
         setup.zones[0].room = .leftHalf
         setup.zones[0].spacing = .wide
-        setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.6))
-        setup.zones[4].apps.append(ZoneApp(bundleIdentifier: "com.example.app", role: .around, size: .extraSmall))
+        setup.zones[0].firstPlace = .top
+        setup.zones[8].layout = .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.6))
+        setup.zones[8].apps.append(ZoneApp(bundleIdentifier: "com.example.app", role: .around, size: .extraSmall))
         for value in [ArrangeSetup.standard, setup] {
             let data = try JSONEncoder().encode(value)
             XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), value)
@@ -309,10 +331,10 @@ final class ArrangeSetupTests: XCTestCase {
     func testLoadNormalizes() throws {
         let defaults = try defaults()
         var setup = ArrangeSetup.standard
-        setup.zones[4].takes = [.work]
+        setup.zones[8].takes = [.work]
         // Written by hand, with no zone that takes every other app.
         defaults.set(try JSONEncoder().encode(setup), forKey: ArrangeSetup.defaultsKey)
-        XCTAssertTrue(ArrangeSetup.load(from: defaults).zones[4].takes.contains(.other))
+        XCTAssertTrue(ArrangeSetup.load(from: defaults).zones[8].takes.contains(.other))
     }
 
     // MARK: Migration
@@ -384,48 +406,27 @@ final class ArrangeSetupTests: XCTestCase {
 
     // MARK: Keeping a setup valid
 
-    func testDeletingAZoneSendsItsKindsToTheCatchAll() {
-        let setup = ArrangeSetup.standard.deletingZone(id: "topRight")
-        XCTAssertNil(setup.zone(id: "topRight"))
-        XCTAssertEqual(setup.zone(id: "middle")?.takes, [.work, .other, .reading])
-        XCTAssertEqual(zone(app("com.apple.podcasts"), in: setup), "middle")
-        XCTAssertEqual(zone(app("com.example.song", category: "public.app-category.music"), in: setup), "middle")
-    }
-
-    func testDeletingAZoneSendsItsAppsBackToSorting() {
+    func testEveryPlaceHasExactlyOneZone() {
+        // A second zone at a place gives the first its apps and kinds.
         var setup = ArrangeSetup.standard
-        setup.zones[1].apps = [ZoneApp(bundleIdentifier: "com.apple.mail"), ZoneApp(bundleIdentifier: "com.example.plain")]
-        setup.zones[2].apps.removeAll { $0.bundleIdentifier == "com.apple.mail" }
-        XCTAssertEqual(zone(app("com.apple.mail"), in: setup), "topRight")
-        let after = setup.deletingZone(id: "topRight")
-        // Mail is not moved to another list: its kind (planning) takes it to Bottom left again.
-        XCTAssertEqual(zone(app("com.apple.mail"), in: after), "bottomLeft")
-        XCTAssertEqual(zone(app("com.example.plain"), in: after), "middle")
-        XCTAssertFalse(after.zones.flatMap(\.apps).contains { $0.bundleIdentifier == "com.example.plain" })
-    }
-
-    func testDeletingTheCatchAllMovesItsKindsToTheFirstMainAndAroundZone() {
-        var setup = ArrangeSetup.standard
-        // Make Top left the catch-all, and put a Main and around zone first.
-        setup.zones[0].takes = [.browsers, .other]
-        setup.zones[4].takes = [.work]
-        setup.zones[1].layout = .mainAndAround(MainAndAround())
-        let after = setup.deletingZone(id: "topLeft")
-        XCTAssertEqual(after.zone(id: "topRight")?.takes, [.reading, .browsers, .other])
-        XCTAssertEqual(zone(app("com.google.Chrome", browser: true), in: after), "topRight")
-        // With no Main and around zone left, the last zone gets them.
-        var plain = ArrangeSetup.standard
-        plain.zones[4].layout = .diamond
-        plain.zones[4].takes = [.work]
-        plain.zones[0].takes = [.browsers, .other]
-        let last = plain.deletingZone(id: "topLeft")
-        XCTAssertEqual(last.zones.last?.takes, [.work, .browsers, .other])
-    }
-
-    func testTheLastZoneCannotBeDeleted() {
-        let one = ArrangeSetup(zones: [ArrangeSetup.standard.zones[4]])
-        XCTAssertEqual(one.deletingZone(id: "middle"), one)
-        XCTAssertEqual(ArrangeSetup.standard.deletingZone(id: "nothing"), .standard)
+        setup.zones.insert(Zone(id: "zone-1", name: "More chat", anchor: .bottomRight, layout: .diagonal,
+                                takes: [.reading], otherAppsSize: .small,
+                                apps: [ZoneApp(bundleIdentifier: "com.example.chat")]), at: 0)
+        setup.zones.removeAll { $0.id == "topRight" }
+        let normalized = setup.normalized()
+        XCTAssertEqual(normalized.zones.filter { $0.anchor == .bottomRight }.map(\.id), ["zone-1"])
+        XCTAssertEqual(normalized.zone(id: "zone-1")?.apps.map(\.bundleIdentifier).first, "com.example.chat")
+        XCTAssertTrue(normalized.zone(id: "zone-1")?.apps.contains { $0.bundleIdentifier == "com.apple.MobileSMS" } ?? false)
+        XCTAssertEqual(normalized.zone(id: "zone-1")?.takes, [.reading, .chat])
+        // A place with no zone gets an empty one, before the last zone, so the last stays in front.
+        let topRight = normalized.zones.first { $0.anchor == .topRight }
+        XCTAssertEqual(topRight?.id, "topRight")
+        XCTAssertEqual(topRight?.name, "Top right")
+        XCTAssertEqual(topRight?.layout, .cornerSteps)
+        XCTAssertEqual(topRight?.apps, [])
+        XCTAssertEqual(normalized.zones.last?.id, "middle")
+        XCTAssertEqual(normalized.zones.count, 9)
+        XCTAssertEqual(normalized, normalized.normalized())
     }
 
     func testTheCatchAllAlwaysExists() {
@@ -435,20 +436,10 @@ final class ArrangeSetupTests: XCTestCase {
         // Without a Main and around zone it is the last zone.
         for index in setup.zones.indices { setup.zones[index].layout = .diamond }
         XCTAssertEqual(setup.normalized().catchAllZone?.id, "middle")
-        setup.zones.removeLast()
-        XCTAssertEqual(setup.normalized().catchAllZone?.id, "bottomRight")
         // Never two.
         var two = ArrangeSetup.standard
         two.zones[0].takes.insert(.other)
         XCTAssertEqual(two.normalized().zones.filter { $0.takes.contains(.other) }.map(\.id), ["topLeft"])
-        // Never none, with every sort of delete.
-        var current = ArrangeSetup.standard
-        for id in ["middle", "topLeft", "bottomRight", "topRight"] {
-            current = current.deletingZone(id: id)
-            XCTAssertNotNil(current.catchAllZone, id)
-        }
-        XCTAssertEqual(current.zones.map(\.id), ["bottomLeft"])
-        XCTAssertEqual(zone(app("com.example.unknown"), in: current), "bottomLeft")
         // No zone at all is the standard zones.
         XCTAssertEqual(ArrangeSetup(zones: []).normalized(), .standard)
     }

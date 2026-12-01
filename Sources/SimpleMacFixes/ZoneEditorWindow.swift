@@ -2,15 +2,15 @@ import AppKit
 import ArrangeWindowsFeature
 import SwiftUI
 
-/// The Zones window: where the person adds, edits and deletes zones and lists apps in them.
+/// The Zones window: where the person edits the zone at each place and lists apps in them.
 /// Opened from Edit Zones… in Settings only, made once and reused, like Settings. Changes save
-/// at once, so it has no OK or Cancel. It opens on the page chosen last: All Apps or the last zone.
+/// at once, so it has no OK or Cancel. It opens on the zone chosen last. One fixed size, small
+/// enough for a laptop screen (the owner's request: not resizable and not massive).
 @MainActor
 final class ZoneEditorWindowController {
     static let zoneKey = "zoneEditorZone"
-    /// True when All Apps was the page chosen last. The last zone stays under `zoneKey`.
-    static let defaultSize = CGSize(width: 1320, height: 850)
-    static let leastSize = CGSize(width: 1120, height: 760)
+    /// Fits the usable area of a 13-inch laptop (1470 × 956 points less the menu bar and Dock).
+    static let size = CGSize(width: 1080, height: 740)
 
     private let features: FeatureController
     private let defaults: UserDefaults
@@ -27,14 +27,12 @@ final class ZoneEditorWindowController {
         if window == nil {
             let view = ZoneEditorView(features: features, defaults: defaults)
             let host = NSHostingController(rootView: view)
-            // The window's size is the person's, not the content's.
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
             window.title = "Zones"
-            window.styleMask = [.titled, .closable, .resizable]
+            window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
-            window.contentMinSize = Self.leastSize
-            window.setContentSize(Self.defaultSize)
+            window.setContentSize(Self.size)
             window.center()
             self.window = window
         }

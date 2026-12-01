@@ -26,32 +26,44 @@ public struct OpenWindow: Sendable, Equatable {
     }
 }
 
-/// What a window is in the order of its zone: Main 1, Around 2, or a plain number. Read from the
-/// plan (`ArrangePlanner.Plan.Target.order`), never counted again.
+/// What a window is in the order of its zone: Boat 1, Oar 1.2 (the second oar of boat 1), or a
+/// plain number. Read from the plan (`ArrangePlanner.Plan.Target.order` and `oar`), never counted
+/// again.
 public struct OrderLabel: Sendable, Equatable {
     public let role: ArrangePlanner.Plan.Role
-    /// Counted from 1.
+    /// Counted from 1, across the whole zone (the app list's order reads it).
     public let number: Int
+    /// For an oar: the number of its boat, and its place round that boat, from 1.
+    public let boat: Int?
+    public let oar: Int?
 
-    public init(role: ArrangePlanner.Plan.Role, number: Int) {
+    public init(role: ArrangePlanner.Plan.Role, number: Int, boat: Int? = nil, oar: Int? = nil) {
         self.role = role
         self.number = number
+        self.boat = boat
+        self.oar = oar
     }
 
-    /// "Main 1", "Around 2" or "3".
+    /// The number that people see: "1.2" for the second oar of boat 1, else the number.
+    private var shown: String {
+        if role == .around, let boat, let oar { return "\(boat).\(oar)" }
+        return "\(number)"
+    }
+
+    /// "Boat 1", "Oar 1.2" or "3".
     public var title: String {
         switch role {
-        case .main: "Main \(number)"
-        case .around: "Around \(number)"
+        case .main: "Boat \(number)"
+        case .around: "Oar \(shown)"
         case .place: "\(number)"
         }
     }
 
-    /// "M1", "A2" or "3", for a window too small for the long form.
+    /// "B1", "O1.2" or "3", for a window too small for the long form.
     public var shortTitle: String {
         switch role {
-        case .main: "M\(number)"
-        case .around: "A\(number)"
+        case .main: "B\(number)"
+        case .around: "O\(shown)"
         case .place: "\(number)"
         }
     }
@@ -139,8 +151,9 @@ public struct LiveSample: Sendable, Equatable {
             }
             blocks.append(Block(zone: zone, items: ordered.map { target in
                 let item = items[target.id]
-                return Item(frame: target.trimmed, bundleIdentifier: item.bundle, appName: item.name,
-                            label: OrderLabel(role: target.role, number: target.order + 1),
+                return Item(frame: target.frame, bundleIdentifier: item.bundle, appName: item.name,
+                            label: OrderLabel(role: target.role, number: target.order + 1,
+                                              boat: target.oar?.boat, oar: target.oar?.index),
                             freeCorner: target.freeCorner, isPlaceholder: item.isPlaceholder)
             }))
         }
@@ -148,9 +161,11 @@ public struct LiveSample: Sendable, Equatable {
     }
 
     /// The placeholder windows that a zone needs after its open windows (`open`) to show its layout.
-    /// Main and around: a main window for each main slot, and six around windows for each. A
-    /// placeholder is the size of a main window, so an around one is as large as Size lets it be,
-    /// and the Size slider shows. The other layouts: three windows, at the zone's size for other apps.
+    /// Main and around: one main window for each main slot, and no more (the owner's request: placeholder
+    /// boats stacked behind looked messy; open boat windows still stack), and six around windows
+    /// for each main slot. A
+    /// placeholder is the size of the first open boat (else of a main window), so an around one is
+    /// as large as Size lets it be, and the Size choice shows. The other layouts: three windows, at the zone's size for other apps.
     static func placeholders(for zone: Zone, open: [PlanApp], screen: CGSize) -> [PlanApp] {
         guard case .mainAndAround(let values) = zone.layout else {
             let size = AppProfiles.size(for: AppInfo(bundleIdentifier: nil, category: nil, isBrowser: false),
@@ -160,7 +175,12 @@ public struct LiveSample: Sendable, Equatable {
         }
         let slots = min(max(values.mainSlots, MainAndAround.mainSlotsRange.lowerBound),
                         MainAndAround.mainSlotsRange.upperBound)
-        let size = AppShape.document.rule.size(on: screen)
+        // The size of the open boat that comes first (its app's own size or the size chosen in the
+        // list), so the stack shows that size: the stack takes its largest boat's size, and a
+        // document-sized placeholder hid the choice (the owner's report). With no boat open, a
+        // main window's usual size.
+        let firstBoat = open.filter(\.isHull).min { ($0.mainRank ?? .max) < ($1.mainRank ?? .max) }
+        let size = firstBoat?.size ?? AppShape.document.rule.size(on: screen)
         let mains = max(0, slots - open.filter(\.isHull).count)
         let arounds = max(0, slots * aroundPlaces - open.filter { !$0.isHull }.count)
         return Array(repeating: PlanApp(zone: zone.id, size: size, isHull: true), count: mains)

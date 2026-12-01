@@ -5,7 +5,7 @@ import SwiftUI
 /// The Zones window's preview of the chosen zone only: the windows that are open now, placed by the
 /// real planner with the setup being edited, on the screen the person chose (`LiveSample`), then
 /// faint placeholders until the zone's layout shows. The other zones are not drawn. Each window has
-/// a label for its place in the order (Main 1, Around 2, or 1, 2, 3); an open window also has its
+/// a label for its place in the order (Boat 1, Oar 2, or 1, 2, 3); an open window also has its
 /// app's icon and name. Colours are the system's, so it reads in light and dark mode.
 struct LivePreview: View {
     let setup: ArrangeSetup
@@ -114,8 +114,8 @@ struct LivePreview: View {
 
     /// The labels' places. The chosen zone's windows come first, each with a chip at its free
     /// corner, the part that no other window of the zone covers. A chip takes the first form that
-    /// fits its window and covers no other label: the order and the app's name ("Around 1" over
-    /// "Claude"), the order alone, then the short order ("A1"). A short chip that still covers
+    /// fits its window and covers no other label: the order and the app's name ("Oar 1" over
+    /// "Claude"), the order alone, then the short order ("O1"). A short chip that still covers
     /// another slides along its window's edge to free room. A placeholder has no app name, so its
     /// chip has the order only.
     static func layout(_ blocks: [LiveSample.Block], selected: Zone.ID, scale: CGFloat) -> [PlacedLabel] {

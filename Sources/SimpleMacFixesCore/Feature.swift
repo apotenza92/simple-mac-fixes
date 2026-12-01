@@ -49,7 +49,7 @@ public enum Feature: String, CaseIterable, Identifiable {
         case .desktopShortcuts:
             "Extra keyboard shortcuts for getting around your spaces."
         case .fitDock:
-            "Sets the Dock's size to suit the main screen: 32, 48 or 64 points. "
+            "Sets the Dock's size to suit the main screen. "
                 + "Your own Dock settings come back when you turn this off."
         case .instantDock:
             "Turns off the Dock’s animations. A hidden Dock shows as soon as you point at it, "
@@ -77,12 +77,12 @@ public enum Feature: String, CaseIterable, Identifiable {
     public static let keyNames = "⌃ = Control   ⌥ = Option   ⌘ = Command\n"
         + "Together they're often known as Hyper key without Shift."
 
-    /// Defaults should suit someone who just wants their Mac to behave. Changes to how
-    /// the Dock and spaces feel, and new shortcuts that could clash with ones people
-    /// already use, wait to be turned on.
+    /// Defaults must suit someone who just wants their Mac to behave. Instant Dock and
+    /// instant spaces, and new shortcuts that can clash with ones people already use,
+    /// wait to be turned on. Fit the Dock starts on, at the user's request.
     public var enabledByDefault: Bool {
         switch self {
-        case .instantDock, .instantSpaces, .desktopShortcuts, .fitDock: false
+        case .instantDock, .instantSpaces, .desktopShortcuts: false
         default: true
         }
     }

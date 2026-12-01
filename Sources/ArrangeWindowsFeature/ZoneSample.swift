@@ -64,7 +64,7 @@ public struct ZoneSample: Sendable, Equatable {
                 (mainIDs.contains($0.id) ? 1 : 0, -$0.id) < (mainIDs.contains($1.id) ? 1 : 0, -$1.id)
             }
             guard !ordered.isEmpty else { continue }
-            blocks.append(Block(zone: zone, windows: ordered.map(\.trimmed)))
+            blocks.append(Block(zone: zone, windows: ordered.map(\.frame)))
         }
         return ZoneSample(screen: screen, blocks: blocks)
     }

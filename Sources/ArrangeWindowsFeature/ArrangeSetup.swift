@@ -102,18 +102,25 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     /// own main windows and its own round of around windows. The same on every screen and in
     /// every room: the shape of the screen does not change it.
     public var mainSlots: Int
+    /// How the main windows of one middle stack (UI: Stack): straight down, or down and to the
+    /// right. Either way the first in the list is lowest and in front.
+    public var stack: BoatStack
+    /// Where the first main window of the stack goes: at the top or at the bottom. It is in front.
+    public var firstBoat: FirstPlace
 
     public init(overlap: Double = Double(WindowLayout.overlap), aroundShare: Double = Double(WindowLayout.satelliteShare),
                 start: AroundStart = .topRight, direction: AroundDirection = .clockwise,
-                mainSlots: Int = 1) {
+                mainSlots: Int = 1, stack: BoatStack = .straightDown, firstBoat: FirstPlace = .top) {
         self.overlap = overlap
         self.aroundShare = aroundShare
         self.start = start
         self.direction = direction
         self.mainSlots = mainSlots
+        self.stack = stack
+        self.firstBoat = firstBoat
     }
 
-    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction, mainSlots }
+    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction, mainSlots, stack, firstBoat }
 
     /// A saved setup from before the start corner and the direction has neither: it loads as it
     /// always did (top right, clockwise). A value that is not known also gives the default.
@@ -125,6 +132,9 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         direction = (try? values.decodeIfPresent(AroundDirection.self, forKey: .direction)) ?? .clockwise
         // A saved setup from before Main slots has none: it loads with 1.
         mainSlots = (try? values.decodeIfPresent(Int.self, forKey: .mainSlots)) ?? 1
+        // A saved setup from before the choice of stack has none: it loads straight down.
+        stack = (try? values.decodeIfPresent(BoatStack.self, forKey: .stack)) ?? .straightDown
+        firstBoat = (try? values.decodeIfPresent(FirstPlace.self, forKey: .firstBoat)) ?? .top
     }
 
     /// Every value inside its range.
@@ -135,7 +145,8 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         return MainAndAround(overlap: fit(overlap, Self.overlapRange, Double(WindowLayout.overlap)),
                              aroundShare: fit(aroundShare, Self.aroundShareRange, Double(WindowLayout.satelliteShare)),
                              start: start, direction: direction,
-                             mainSlots: min(max(mainSlots, Self.mainSlotsRange.lowerBound), Self.mainSlotsRange.upperBound))
+                             mainSlots: min(max(mainSlots, Self.mainSlotsRange.lowerBound), Self.mainSlotsRange.upperBound),
+                             stack: stack, firstBoat: firstBoat)
     }
 }
 
@@ -242,6 +253,20 @@ public struct ZoneApp: Codable, Equatable, Sendable {
     }
 }
 
+/// How the main windows of one middle of a Main and around zone stack (the owner's request):
+/// each a step down from the last, or also a step to the right (Diagonal).
+public enum BoatStack: String, Codable, CaseIterable, Sendable {
+    case straightDown, diagonal
+}
+
+/// Where the first window goes (UI: sort order; the owner's request: "let users pick"): the first
+/// boat of a stack, or the first place of a Diagonal zone. It is always in front. At the top: each
+/// next one a step lower, behind it. At the bottom: each next one a step higher, behind it.
+/// Boats start at the top; Diagonal zones start at the bottom (the order before this choice).
+public enum FirstPlace: String, Codable, CaseIterable, Sendable {
+    case top, bottom
+}
+
 /// A named part of the screen that holds the windows of some apps.
 public struct Zone: Codable, Equatable, Sendable, Identifiable {
     /// Stable. The five standard zones keep the raw values of the old `LegacyRegion`.
@@ -251,29 +276,50 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
     public var room: ZoneRoom
     public var layout: ZoneLayout
     public var spacing: ZoneSpacing
-    /// A part of these windows always shows, over every other zone (the old bottom right region's priority).
-    public var keepsInReach: Bool
     /// The kinds of app that come here when no list names the app.
     public var takes: Set<AppKind>
     public var otherAppsSize: ZoneWindowSize
-    /// Listed apps, in order: the first is in front and lowest in the steps, or fills the first
-    /// place round the main windows. The first main app is the first main window on a very wide
-    /// screen.
+    /// Listed apps, in order: the first is in front and lowest (or highest, `firstPlace`) in the
+    /// steps, or fills the first place round the main windows. The first main app is the first
+    /// main window on a very wide screen.
     public var apps: [ZoneApp]
+    /// Diagonal only: whether the first window is the lowest or the highest (UI: Window sort
+    /// order). Main and around has its own (`MainAndAround.firstBoat`).
+    public var firstPlace: FirstPlace
 
     public init(id: String, name: String, anchor: ZoneAnchor, room: ZoneRoom = .wholeScreen,
-                layout: ZoneLayout, spacing: ZoneSpacing = .normal, keepsInReach: Bool = false,
-                takes: Set<AppKind> = [], otherAppsSize: ZoneWindowSize, apps: [ZoneApp] = []) {
+                layout: ZoneLayout, spacing: ZoneSpacing = .normal,
+                takes: Set<AppKind> = [], otherAppsSize: ZoneWindowSize, apps: [ZoneApp] = [],
+                firstPlace: FirstPlace = .bottom) {
         self.id = id
         self.name = name
         self.anchor = anchor
         self.room = room
         self.layout = layout
         self.spacing = spacing
-        self.keepsInReach = keepsInReach
         self.takes = takes
         self.otherAppsSize = otherAppsSize
         self.apps = apps
+        self.firstPlace = firstPlace
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, anchor, room, layout, spacing, takes, otherAppsSize, apps, firstPlace
+    }
+
+    /// A zone saved before the sort order has none: its first window is the lowest, as before.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        anchor = try values.decode(ZoneAnchor.self, forKey: .anchor)
+        room = try values.decode(ZoneRoom.self, forKey: .room)
+        layout = try values.decode(ZoneLayout.self, forKey: .layout)
+        spacing = try values.decode(ZoneSpacing.self, forKey: .spacing)
+        takes = try values.decode(Set<AppKind>.self, forKey: .takes)
+        otherAppsSize = try values.decode(ZoneWindowSize.self, forKey: .otherAppsSize)
+        apps = try values.decode([ZoneApp].self, forKey: .apps)
+        firstPlace = (try? values.decodeIfPresent(FirstPlace.self, forKey: .firstPlace)) ?? .bottom
     }
 
     var isMainAndAround: Bool {
@@ -295,7 +341,10 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         self.zones = zones
     }
 
-    /// The five regions the app always had, with the same ids, places, kinds and sizes.
+    /// A zone at each of the 9 places (the owner's request: zones are made only at a place, so
+    /// every place has one). The corners and the middle are the five regions the app always had,
+    /// with the same ids, places, kinds and sizes; the four edges take no apps until the person
+    /// moves one there, so they change nothing that the five regions did.
     public static let standard = ArrangeSetup(zones: [
         Zone(id: "topLeft", name: "Top left", anchor: .topLeft, layout: .cornerSteps,
              takes: [.browsers], otherAppsSize: .large),
@@ -306,10 +355,14 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
              apps: ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"]
                  .map { ZoneApp(bundleIdentifier: $0) }),
         Zone(id: "bottomRight", name: "Bottom right", anchor: .bottomRight, layout: .cornerSteps,
-             keepsInReach: true, takes: [.chat], otherAppsSize: .extraSmall,
+             takes: [.chat], otherAppsSize: .extraSmall,
              apps: ["com.apple.MobileSMS", "com.facebook.archon", "com.facebook.messenger.desktop",
                     "net.whatsapp.WhatsApp", "org.whispersystems.signal-desktop"]
                  .map { ZoneApp(bundleIdentifier: $0) }),
+        Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual(at: .top)),
+        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual(at: .left)),
+        Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual(at: .right)),
+        Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual(at: .bottom)),
         Zone(id: "middle", name: "Middle", anchor: .middle, layout: .mainAndAround(MainAndAround()),
              takes: [.work, .other], otherAppsSize: .extraLarge,
              apps: [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main)]),
@@ -349,6 +402,7 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
 
         var seenIDs = Set<String>()
         result.zones = result.zones.filter { seenIDs.insert($0.id).inserted }
+        result.zones = Self.onePerPlace(result.zones)
 
         var seenKinds = Set<AppKind>()
         var seenApps = Set<String>()
@@ -375,22 +429,36 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         return result
     }
 
-    /// The setup without one zone, or this setup when the zone does not exist or is the last one.
-    /// Its kinds go to the zone that takes every other app; its listed apps are not moved, so they
-    /// go back to sorting by their kind. When the zone that takes every other app is the one
-    /// deleted, that and its kinds go to the first Main and around zone left, else the last zone.
-    public func deletingZone(id: Zone.ID) -> ArrangeSetup {
-        guard zones.count > 1, let index = zones.firstIndex(where: { $0.id == id }) else { return self }
-        var result = self
-        let removed = result.zones.remove(at: index)
-        let target: Int
-        if removed.takes.contains(.other) {
-            target = result.zones.firstIndex(where: \.isMainAndAround) ?? result.zones.count - 1
-        } else {
-            target = result.zones.firstIndex { $0.takes.contains(.other) } ?? result.zones.count - 1
+    /// One zone at each of the 9 places (the owner's request: the Zones window shows the places,
+    /// and a click on one opens its zone). A second zone at a place gives its apps and kinds
+    /// to the first; a place with no zone gets an empty one (Diagonal, Across the
+    /// corner at a corner), just before the last zone, so the last zone stays in front.
+    static func onePerPlace(_ zones: [Zone]) -> [Zone] {
+        var byPlace: [ZoneAnchor: Int] = [:]
+        var merged: [Zone] = []
+        for zone in zones {
+            if let index = byPlace[zone.anchor] {
+                merged[index].apps += zone.apps
+                merged[index].takes.formUnion(zone.takes)
+            } else {
+                byPlace[zone.anchor] = merged.count
+                merged.append(zone)
+            }
         }
-        result.zones[target].takes.formUnion(removed.takes)
-        return result.normalized()
+        var ids = Set(merged.map(\.id))
+        let missing = ZoneAnchor.allCases.filter { byPlace[$0] == nil }.map { anchor -> Zone in
+            var id = anchor.rawValue
+            var number = 2
+            while ids.contains(id) {
+                id = "\(anchor.rawValue)-\(number)"
+                number += 1
+            }
+            ids.insert(id)
+            return Zone(id: id, name: anchor.title, anchor: anchor,
+                        layout: anchor.corner == nil ? .diagonal : .cornerSteps, otherAppsSize: .usual(at: anchor))
+        }
+        merged.insert(contentsOf: missing, at: max(merged.count - 1, 0))
+        return merged
     }
 
     // MARK: Storage

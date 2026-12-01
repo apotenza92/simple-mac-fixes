@@ -38,160 +38,11 @@ final class ZoneEditorModelTests: XCTestCase {
 
     // MARK: Adding
 
-    func testAddZoneTakesTheFirstFreeCornerWithTheNewDefaults() {
-        var model = model()
-        model.deleteZone(id: "bottomLeft")
-        let id = model.addZone()
-        let zone = model.selectedZone
-        XCTAssertEqual(zone.id, id)
-        XCTAssertEqual(zone.name, "New zone")
-        XCTAssertEqual(zone.anchor, .bottomLeft, "the first free corner")
-        XCTAssertEqual(zone.layout, .cornerSteps, "Diagonal, across the corner")
-        XCTAssertEqual(zone.spacing, .normal)
-        XCTAssertEqual(zone.otherAppsSize, .medium)
-        XCTAssertTrue(zone.takes.isEmpty)
-        XCTAssertTrue(zone.apps.isEmpty)
-        XCTAssertFalse(zone.keepsInReach)
-        XCTAssertEqual(zone.room, .wholeScreen)
-        XCTAssertEqual(model.setup.zones.dropLast().last?.id, id, "just before the last zone")
-        XCTAssertEqual(model.setup.zones.last?.id, "middle", "the middle stays in front")
-        assertValid(model)
-    }
-
-    func testAddZoneGoesToAnEdgeWhenEveryCornerIsTaken() {
-        var model = model()
-        // Standard: all four corners and the middle are taken. The first free place is Top.
-        model.addZone()
-        XCTAssertEqual(model.selectedZone.anchor, .top)
-        model.addZone()
-        XCTAssertEqual(model.selectedZone.anchor, .bottom)
-        model.addZone()
-        XCTAssertEqual(model.selectedZone.anchor, .left)
-        model.addZone()
-        XCTAssertEqual(model.selectedZone.anchor, .right)
-        // Every place is taken: the first corner again.
-        model.addZone()
-        XCTAssertEqual(model.selectedZone.anchor, .topLeft)
-        assertValid(model)
-    }
-
-    func testNewZonesGetDifferentIDsAndNames() {
-        var model = model()
-        let first = model.addZone()
-        let second = model.addZone()
-        XCTAssertNotEqual(first, second)
-        XCTAssertEqual(model.setup.zone(id: first)?.name, "New zone")
-        XCTAssertEqual(model.setup.zone(id: second)?.name, "New zone 2")
-        // The id of a deleted zone can come back, and then no other zone has it.
-        model.deleteZone(id: first)
-        let third = model.addZone()
-        XCTAssertEqual(Set(model.setup.zones.map(\.id)).count, model.setup.zones.count)
-        XCTAssertEqual(model.setup.zone(id: third)?.name, "New zone")
-    }
-
-    func testANewZoneChangesNothingAboutTheSorting() {
-        var model = model()
-        let before = AppZones(setup: model.setup)
-        model.addZone()
-        let after = AppZones(setup: model.setup)
-        for app in [installed("com.apple.mail"), installed("com.apple.Safari", browser: true),
-                    installed("com.example.unknown")] {
-            XCTAssertEqual(before.zone(for: app.info), after.zone(for: app.info), app.id)
-        }
-    }
-
     // MARK: Deleting
-
-    func testDeleteZoneGoesThroughDeletingZone() {
-        var model = model(selected: "topRight")
-        let expected = ArrangeSetup.standard.deletingZone(id: "topRight")
-        model.deleteZone(id: "topRight")
-        XCTAssertEqual(model.setup, expected)
-        XCTAssertEqual(model.selectedID, "topLeft", "the zone before it")
-        XCTAssertEqual(model.setup.catchAllZone?.takes, [.work, .other, .reading])
-        assertValid(model)
-    }
-
-    func testDeletingAnotherZoneKeepsTheChoice() {
-        var model = model(selected: "middle")
-        model.deleteZone(id: "topRight")
-        XCTAssertEqual(model.selectedID, "middle")
-    }
-
-    func testTheLastZoneCannotBeDeleted() {
-        var model = model()
-        for id in ["topLeft", "topRight", "bottomLeft", "bottomRight"] { model.deleteZone(id: id) }
-        XCTAssertEqual(model.setup.zones.map(\.id), ["middle"])
-        XCTAssertFalse(model.canDeleteZone)
-        XCTAssertNil(model.deletionNote(for: "middle"))
-        model.deleteZone(id: "middle")
-        XCTAssertEqual(model.setup.zones.map(\.id), ["middle"])
-        XCTAssertEqual(model.selectedZone.takes, Set(AppKind.allCases), "every kind comes to the last zone")
-    }
-
-    func testDeletingTheCatchAllMovesEveryOtherAppToAMainAndAroundZone() {
-        var model = model(selected: "middle")
-        model.deleteZone(id: "middle")
-        // No Main and around zone is left, so the last zone takes them.
-        XCTAssertEqual(model.setup.catchAllZone?.id, "bottomRight")
-        assertValid(model)
-    }
 
     // MARK: The delete question (design 4.3)
 
-    func testDeleteQuestionSaysTheAppsSortByThemselvesAndNamesNoKinds() {
-        var setup = ArrangeSetup.standard
-        setup.zones[1].apps = ["com.example.a", "com.example.b", "com.example.c"].map { ZoneApp(bundleIdentifier: $0) }
-        let model = ZoneEditorModel(setup: setup)
-        let note = model.deletionNote(for: "topRight")
-        XCTAssertEqual(note?.title, "Delete Top right?")
-        XCTAssertEqual(note?.message, "Its apps will go back to sorting by themselves.")
-        // The same words for a zone with no listed apps, with one app, and for the zone that takes every other app.
-        for zone in model.setup.zones {
-            XCTAssertEqual(model.deletionNote(for: zone.id)?.message, "Its apps will go back to sorting by themselves.")
-        }
-        let words = ["kind", "browser", "chat", "reading", "work apps", "all other"]
-        for zone in model.setup.zones {
-            let text = (model.deletionNote(for: zone.id)?.message ?? "").lowercased()
-            for word in words { XCTAssertFalse(text.contains(word), "\(zone.id): \(word)") }
-        }
-    }
-
-    func testDeleteQuestionNeverUsesEngineWords() {
-        let model = model()
-        for zone in model.setup.zones {
-            let text = (model.deletionNote(for: zone.id)?.message ?? "").lowercased()
-            for word in ["hull", "satellite", "region", "category", "bundle", "boat"] {
-                XCTAssertFalse(text.contains(word), "\(zone.id): \(word)")
-            }
-        }
-    }
-
     // MARK: Moving and renaming
-
-    func testMoveZonesChangesTheOrderFrontToBack() {
-        var model = model()
-        // Drag the first zone below the third.
-        model.moveZones(from: [0], to: 3)
-        XCTAssertEqual(model.setup.zones.map(\.id), ["topRight", "bottomLeft", "topLeft", "bottomRight", "middle"])
-        // Drag the last zone to the top.
-        model.moveZones(from: [4], to: 0)
-        XCTAssertEqual(model.setup.zones.map(\.id), ["middle", "topRight", "bottomLeft", "topLeft", "bottomRight"])
-        // Several at once keep their order.
-        model.moveZones(from: [0, 1], to: 5)
-        XCTAssertEqual(model.setup.zones.map(\.id), ["bottomLeft", "topLeft", "bottomRight", "middle", "topRight"])
-        assertValid(model)
-    }
-
-    func testMoveZoneToAnIndex() {
-        var model = model()
-        model.moveZone(id: "middle", toIndex: 0)
-        XCTAssertEqual(model.setup.zones.first?.id, "middle")
-        model.moveZone(id: "middle", toIndex: 99)
-        XCTAssertEqual(model.setup.zones.last?.id, "middle")
-        model.moveZone(id: "topLeft", toIndex: 1)
-        XCTAssertEqual(model.setup.zones.map(\.id), ["topRight", "topLeft", "bottomLeft", "bottomRight", "middle"])
-    }
 
     func testRenameTrimsAndRefusesAnEmptyName() {
         var model = model()
@@ -219,38 +70,16 @@ final class ZoneEditorModelTests: XCTestCase {
         for zone in ArrangeSetup.standard.zones {
             XCTAssertEqual(zone.otherAppsSize, .usual(at: zone.anchor), zone.id)
         }
-        // New zones take the places in order: free corners, edges, then the middle.
-        var model = ZoneEditorModel(setup: ArrangeSetup(zones: [ArrangeSetup.standard.zones.last!]))
-        for _ in 0..<5 {
-            let id = model.addZone()
-            let zone = model.setup.zone(id: id)
-            XCTAssertEqual(zone?.otherAppsSize, .usual(at: zone!.anchor), "\(zone!.anchor)")
-            XCTAssertEqual(zone?.room, .wholeScreen)
+        // A setup with a zone at one place only gets a zone at every other place, each with the
+        // size its place gives and the whole screen.
+        let model = ZoneEditorModel(setup: ArrangeSetup(zones: [ArrangeSetup.standard.zones.last!]))
+        XCTAssertEqual(Set(model.setup.zones.map(\.anchor)), Set(ZoneAnchor.allCases))
+        for zone in model.setup.zones {
+            XCTAssertEqual(zone.otherAppsSize, .usual(at: zone.anchor), "\(zone.anchor)")
+            XCTAssertEqual(zone.room, .wholeScreen)
         }
+        XCTAssertEqual(model.setup.zones.last?.id, "middle", "the last zone stays in front")
         assertValid(model)
-    }
-
-    func testChangingAZonesPlaceChangesItsSizeForOtherAppsAndNothingElseOfTheRoom() {
-        var model = model()
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .large)
-        model.setAnchor(.bottomRight, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.anchor, .bottomRight)
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .extraSmall)
-        model.setAnchor(.left, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.otherAppsSize, .medium)
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.room, .wholeScreen)
-        // The same place again keeps what the zone has.
-        var kept = model
-        kept.setAnchor(.left, for: "topLeft")
-        XCTAssertEqual(kept, model)
-        // And a setup that was saved with another size keeps it until the place changes.
-        var saved = ArrangeSetup.standard
-        saved.zones[0].otherAppsSize = .extraSmall
-        var other = ZoneEditorModel(setup: saved)
-        other.setAnchor(.topLeft, for: "topLeft")
-        XCTAssertEqual(other.setup.zone(id: "topLeft")?.otherAppsSize, .extraSmall)
-        other.setAnchor(.top, for: "topLeft")
-        XCTAssertEqual(other.setup.zone(id: "topLeft")?.otherAppsSize, .medium)
     }
 
     func testRoomAndSizeForOtherAppsStayInTheDataAndInTheGoldenPlans() {
@@ -268,12 +97,6 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.room, .wholeScreen)
     }
 
-    func testSetPlace() {
-        var model = model()
-        model.setAnchor(.bottom, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.anchor, .bottom)
-    }
-
     func testDiagonalStepsAcrossOrOutOfACornerAndIsPlainElsewhere() {
         var model = model()
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .cornerSteps)
@@ -288,11 +111,9 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setLayout(.diagonal, for: "topLeft")
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
         // A place that is not a corner has the plain diagonal only.
-        model.setStepsAcrossCorner(true, for: "topLeft")
-        model.setAnchor(.top, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
-        model.setStepsAcrossCorner(true, for: "topLeft")
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.layout, .diagonal)
+        XCTAssertEqual(model.setup.zone(id: "top")?.layout, .diagonal)
+        model.setStepsAcrossCorner(true, for: "top")
+        XCTAssertEqual(model.setup.zone(id: "top")?.layout, .diagonal)
         // A saved Diamond becomes Diagonal: across a corner, plain elsewhere.
         var setup = ArrangeSetup.standard
         setup.zones[0].layout = .diamond
@@ -330,15 +151,10 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup, before, "a corner zone has no Cover or Size")
     }
 
-    func testSpacingAndKeepInReach() {
+    func testSpacing() {
         var model = model()
         model.setSpacing(.wide, for: "topLeft")
-        model.setKeepsInReach(true, for: "topLeft")
-        let zone = model.setup.zone(id: "topLeft")
-        XCTAssertEqual(zone?.spacing, .wide)
-        XCTAssertEqual(zone?.keepsInReach, true)
-        model.setKeepsInReach(false, for: "bottomRight")
-        XCTAssertEqual(model.setup.zone(id: "bottomRight")?.keepsInReach, false)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.spacing, .wide)
     }
 
     // MARK: Listed apps
@@ -670,16 +486,13 @@ final class ZoneEditorModelTests: XCTestCase {
 
     func testRestoreDefaultsGivesTheStandardSetupAndKeepsAZoneThatIsStillThere() {
         var model = model(selected: "bottomRight")
-        model.addZone()
-        model.deleteZone(id: "topLeft")
+        model.rename(id: "topLeft", to: "Browsers")
+        model.setLayout(.mainAndAround, for: "top")
         model.addApp("com.example.one", to: "middle")
         model.select("bottomRight")
         model.restoreDefaults()
         XCTAssertEqual(model.setup, .standard)
         XCTAssertEqual(model.selectedID, "bottomRight")
-        model.addZone()
-        model.restoreDefaults()
-        XCTAssertEqual(model.selectedID, "topLeft", "the new zone is gone, so the first is chosen")
     }
 
     // MARK: The size that the menu shows
@@ -796,6 +609,19 @@ final class ZoneEditorModelTests: XCTestCase {
 
     // MARK: Everything else goes to
 
+    func testTheOverviewShowsListedAppsThenAppsOfTheZonesKindsButNotEveryOtherApp() {
+        let model = model()
+        let installed = [
+            InstalledApp(name: "Chrome", info: AppInfo(bundleIdentifier: "com.google.Chrome", category: nil, isBrowser: true)),
+            InstalledApp(name: "Plain", info: AppInfo(bundleIdentifier: "com.example.plain", category: nil, isBrowser: false)),
+        ]
+        XCTAssertEqual(model.overviewApps(in: "topLeft", installed: installed), ["com.google.Chrome"])
+        XCTAssertEqual(model.overviewApps(in: "bottomLeft", installed: installed).prefix(2), ["com.apple.mail", "com.apple.iCal"])
+        // An app of no kind goes to the zone for every other app, which shows one icon for them all.
+        XCTAssertFalse(model.overviewApps(in: "middle", installed: installed).contains("com.example.plain"))
+        XCTAssertEqual(model.overviewApps(in: "top", installed: installed), [])
+    }
+
     func testTheCatchAllIsTheZoneThatTakesEveryOtherApp() {
         XCTAssertEqual(model().catchAllID, "middle")
     }
@@ -816,11 +642,6 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setCatchAll("topRight")
         model.setCatchAll("nothing")
         XCTAssertEqual(model, after)
-        // The catch-all survives a new zone and the deletion of another.
-        model.addZone()
-        model.deleteZone(id: "bottomLeft")
-        XCTAssertEqual(model.catchAllID, "topRight")
-        assertValid(model)
     }
 
     // MARK: The words
@@ -829,9 +650,9 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(ZoneWindowSize.allCases.map(\.title),
                        ["Extra small", "Small", "Medium", "Large", "Extra large", "Tall"])
         XCTAssertFalse(ZoneWindowSize.allCases.map(\.title).contains("Usual"), "the menu never shows Usual")
-        XCTAssertEqual(AppRole.allCases.map(\.title), ["Main", "Around"])
+        XCTAssertEqual(AppRole.allCases.map(\.title), ["Boats", "Oars"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
-                       ["Diagonal", "Main and around"])
+                       ["Diagonal", "Boat and oars"])
         XCTAssertEqual(ZoneRoom.allCases.map(\.title),
                        ["Whole screen", "Left half", "Right half", "Top half", "Bottom half"])
         XCTAssertEqual(ZoneSpacing.allCases.map(\.title), ["Close", "Normal", "Wide"])
@@ -839,8 +660,8 @@ final class ZoneEditorModelTests: XCTestCase {
                        ["This screen", "Laptop", "Large screen", "Very wide screen"])
         XCTAssertEqual(ZoneAnchor.gridOrder.count, 9)
         XCTAssertEqual(Set(ZoneAnchor.gridOrder), Set(ZoneAnchor.allCases))
-        let words = ["hull", "satellite", "region", "category", "bundle", "boat", "star"]
-        let text = ZoneWindowSize.allCases.map(\.title) + AppRole.allCases.flatMap { [$0.title, $0.detail] } + ZoneLayoutKind.allCases.map(\.title) + [ZoneLayout.cornerSteps, .diagonal, .mainAndAround(MainAndAround())].flatMap { layout in ZoneAnchor.allCases.map { ZoneLayoutKind.detail(of: layout, at: $0) } }
+        let words = ["hull", "satellite", "region", "category", "bundle", "star", "main", "around"]
+        let text = ZoneWindowSize.allCases.map(\.title) + AppRole.allCases.map(\.title) + ZoneLayoutKind.allCases.map(\.title)
         for string in text {
             for word in words { XCTAssertFalse(string.lowercased().contains(word), "\(string): \(word)") }
         }
@@ -856,7 +677,7 @@ final class ZoneEditorModelTests: XCTestCase {
         for screen in ZonePreviewScreen.allCases {
             let area = screen.area(thisScreen: nil)
             let sample = ZoneSample.make(setup: .standard, screen: area)
-            XCTAssertEqual(sample.blocks.count, 5, screen.title)
+            XCTAssertEqual(sample.blocks.count, 9, screen.title)
             XCTAssertEqual(sample.screen, area)
         }
     }
@@ -869,13 +690,13 @@ final class ZoneEditorModelTests: XCTestCase {
             let zones = model.setup.zones
             let zone = zones[step % zones.count].id
             switch step % 9 {
-            case 0: model.addZone()
+            case 0: model.setSpacing(ZoneSpacing.allCases[step % 3], for: zone)
             case 1: model.moveApp("com.example.app\(step % 5)", to: zones[(step / 9) % zones.count].id)
             case 2: model.addApp("com.example.app\(step % 7)", to: zone)
-            case 3: model.setAnchor(ZoneAnchor.allCases[step % 9], for: zone)
+            case 3: model.setCatchAll(zone)
             case 4: model.setLayout(ZoneLayoutKind.allCases[step % 2], for: zone); model.setStepsAcrossCorner(step % 4 < 2, for: zone)
-            case 5: if step % 18 == 5 { model.deleteZone(id: zone) }
-            case 6: model.moveZones(from: [step % zones.count], to: (step * 3) % (zones.count + 1))
+            case 5: model.setMainSlots(step % 4, for: zone)
+            case 6: model.rename(id: zone, to: "Zone \(step)")
             case 7: model.sortAutomatically("com.example.app\(step % 7)")
             default: model.setCover(Double(step % 11) / 10, for: zone)
             }

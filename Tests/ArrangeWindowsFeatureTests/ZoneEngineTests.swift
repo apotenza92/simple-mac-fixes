@@ -75,7 +75,7 @@ final class ZoneEngineTests: XCTestCase {
                         let most = layout == .diagonal ? 6 : 8
                         for count in 1...most {
                             let frames = plan(Array(mixed.prefix(count)), area: screen.area, setup: setup)
-                                .targets.map(\.trimmed)
+                                .targets.map(\.frame)
                             let label = "\(screen.name) \(room) \(anchor) \(layout) \(count)"
                             let zones = AppZones(setup: setup)
                             let sizes = mixed.prefix(count).map { PlanApp(info: $0, zones: zones, screen: screen.area.size).size }
@@ -105,6 +105,38 @@ final class ZoneEngineTests: XCTestCase {
     /// with two (on a 1920 screen, two main windows and three round them can hide the back one,
     /// today as well). On smaller rooms windows stay usable and may hide one another (the
     /// user's choice).
+    /// A Main and around zone at a corner or an edge sits at its place, not in the middle of the
+    /// screen (the owner's report): its main window leans to that side.
+    func testMainAndAroundSitsAtItsPlace() {
+        let apps = [S.t3, S.finder, S.claude, S.unknown, S.other]
+        for screen in S.screens {
+            let middle = plan(apps, area: screen.area, setup: oneZone(anchor: .middle, room: .wholeScreen,
+                                                                     layout: .mainAndAround(MainAndAround())))
+            guard let centre = middle.targets.first(where: { $0.role == .main })?.frame else { return XCTFail(screen.name) }
+            for anchor in ZoneAnchor.allCases where anchor != .middle {
+                let result = plan(apps, area: screen.area, setup: oneZone(anchor: anchor, room: .wholeScreen,
+                                                                         layout: .mainAndAround(MainAndAround())))
+                guard let main = result.targets.first(where: { $0.role == .main })?.frame else { return XCTFail() }
+                let label = "\(screen.name) \(anchor)"
+                // A main window that already fills the screen one way has no room to move that way.
+                let roomAcross = screen.area.width - centre.width > 100
+                let roomDown = screen.area.height - centre.height > 100
+                switch anchor.across {
+                case -1 where roomAcross: XCTAssertLessThan(main.midX, centre.midX - 20, label)
+                case 1 where roomAcross: XCTAssertGreaterThan(main.midX, centre.midX + 20, label)
+                case 0: XCTAssertEqual(main.midX, centre.midX, accuracy: 2, label)
+                default: break
+                }
+                switch anchor.down {
+                case -1 where roomDown: XCTAssertLessThan(main.midY, centre.midY - 20, label)
+                case 1 where roomDown: XCTAssertGreaterThan(main.midY, centre.midY + 20, label)
+                case 0: XCTAssertEqual(main.midY, centre.midY, accuracy: 2, label)
+                default: break
+                }
+            }
+        }
+    }
+
     func testMainAndAroundOnEveryAnchorAndRoomKeepsAPartToClick() {
         let groups: [[AppInfo]] = [
             [S.finder, S.claude, S.unknown, S.other, S.unknown],
@@ -120,7 +152,7 @@ final class ZoneEngineTests: XCTestCase {
                     for apps in groups {
                         for count in 1...apps.count {
                             let result = plan(Array(apps.prefix(count)), area: screen.area, setup: setup)
-                            let frames = result.targets.map(\.trimmed)
+                            let frames = result.targets.map(\.frame)
                             // Front to back after the arrange: the raised group's last window is in front.
                             let raised = result.raiseGroups.last?.ids ?? []
                             func inFront(_ a: Int, of b: Int) -> Bool {
@@ -222,40 +254,6 @@ final class ZoneEngineTests: XCTestCase {
         let before = plan(apps, area: S.large, setup: .standard).targets.first { $0.id == 1 }!
         let after = plan(apps, area: S.large, setup: setup).targets.first { $0.id == 1 }!
         XCTAssertLessThan(after.frame.width, before.frame.width)
-    }
-
-    /// Two zones that keep in reach: each one's free corners show over every other zone,
-    /// and each window that has one still shows it.
-    func testTwoZonesThatKeepInReach() {
-        var setup = ArrangeSetup.standard
-        let bottomLeft = setup.zones.firstIndex { $0.id == "bottomLeft" }!
-        setup.zones[bottomLeft].keepsInReach = true
-        var checked = 0
-        for screen in S.screens where screen.area.width >= 1470 {
-            let plan = plan(S.everyRegion, area: screen.area, setup: setup)
-            let keeping = Set(setup.zones.filter(\.keepsInReach).map(\.id))
-            XCTAssertEqual(Set(plan.protected.compactMap { area in owner(of: area, in: plan, keeping: keeping)?.zone }),
-                           keeping, screen.name)
-            for area in plan.protected {
-                guard let owner = owner(of: area, in: plan, keeping: keeping) else {
-                    XCTFail("\(screen.name): \(area) has no window")
-                    continue
-                }
-                let point = CGPoint(x: area.midX, y: area.midY)
-                XCTAssertTrue(owner.trimmed.contains(point), "\(screen.name): window \(owner.id) lost its free corner")
-                let covering = plan.targets.filter { $0.zone != owner.zone && $0.trimmed.contains(point) }
-                XCTAssertTrue(covering.isEmpty, "\(screen.name): \(owner.zone) window \(owner.id) covered by \(covering.map(\.id))")
-                checked += 1
-            }
-        }
-        XCTAssertGreaterThan(checked, 20)
-    }
-
-    /// The window of a zone that keeps in reach whose free corner is at `area`'s.
-    private func owner(of area: CGRect, in plan: ArrangePlanner.Plan, keeping: Set<Zone.ID>) -> ArrangePlanner.Plan.Target? {
-        plan.targets.first { target in
-            keeping.contains(target.zone) && target.freeCorner.point(of: target.frame) == target.freeCorner.point(of: area)
-        }
     }
 
     /// The first listed main app is hull 1 with two main slots; an app listed as Around is never a

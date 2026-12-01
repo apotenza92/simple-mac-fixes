@@ -73,6 +73,22 @@ final class FeatureController: ObservableObject {
         }
     }
 
+    private static let dockMagnificationKey = "fitDock.magnification"
+
+    /// How many times the Dock's size an icon grows to under the pointer; 1 is off.
+    var dockMagnification: Double {
+        get { savedDockMagnification ?? FitDockFeature.standardMagnification }
+        set {
+            objectWillChange.send()
+            defaults.set(newValue, forKey: Self.dockMagnificationKey)
+            fitDock.magnification = newValue
+        }
+    }
+
+    private var savedDockMagnification: Double? {
+        defaults.object(forKey: Self.dockMagnificationKey) as? Double
+    }
+
     /// The zones that Arrange Windows puts the windows in: the standard zones until the person
     /// changes them. Read once and kept, since each arrange reads it; changes are saved.
     var arrangeSetup: ArrangeSetup {
@@ -136,6 +152,7 @@ final class FeatureController: ObservableObject {
     func resetToDefaults() {
         objectWillChange.send()
         defaults.removeObject(forKey: MaximizeGap.defaultsKey)
+        defaults.removeObject(forKey: Self.dockMagnificationKey)
         ArrangeSetup.reset(in: defaults)
         cachedArrangeSetup = nil
         for feature in Feature.allCases { defaults.set(feature.enabledByDefault, forKey: feature.defaultsKey) }
@@ -246,6 +263,7 @@ final class FeatureController: ObservableObject {
         sync(.instantDock, running: instantDock.isApplied, trusted: true,
              start: { [instantDock] in instantDock.apply(); return true }, stop: instantDock.restore)
         // Needs no permission. Off, it also puts back the Dock after a crash while it was on.
+        fitDock.magnification = dockMagnification
         sync(.fitDock, running: fitDock.isRunning, trusted: true, start: fitDock.start, stop: fitDock.stop)
         if !isEnabled(.fitDock) { fitDock.restore() }
     }

@@ -111,6 +111,19 @@ extension WindowLayout {
             star = build(hull: hull, satellite: satellite, count: count, scale: scale, cycle: cycle,
                          keepHull: keepHull, overlap: overlap, step: step)
         }
+        // Still too large (large windows round the main window, or a small screen): only the
+        // windows round the main window get smaller again, down to `smallestAroundShare`, so they
+        // stay round it rather than being pulled in over it (the owner's report: with extra large
+        // apps round it, Main and around looked nothing like itself).
+        var aroundScale: CGFloat = 1
+        for _ in 0..<20 {
+            let size = reach(star)
+            let fit = min(inner.width / size.width, inner.height / size.height)
+            guard fit < 1, aroundScale > smallestAroundShare else { break }
+            aroundScale = max(smallestAroundShare, aroundScale * fit * 0.995)
+            star = build(hull: hull, satellite: satellite, count: count, scale: scale, cycle: cycle,
+                         keepHull: keepHull, overlap: overlap, step: step, aroundScale: aroundScale)
+        }
         // Centre the hull on the screen.
         let dx = inner.midX - star.hull.midX
         let dy = inner.midY - star.hull.midY
@@ -121,12 +134,7 @@ extension WindowLayout {
                         width: rect.width.rounded(.down), height: rect.height.rounded(.down)), in: inner)
         }
         let satellites = zip(star.satellites, star.places).map { frame, place -> Slot in
-            let frame = moved(frame)
-            let point = place.outerCorner.point(of: frame)
-            let free = CGRect(x: place.outerCorner == .topLeft || place.outerCorner == .bottomLeft ? point.x : point.x - step.width,
-                              y: place.outerCorner == .topLeft || place.outerCorner == .topRight ? point.y : point.y - step.height,
-                              width: step.width, height: step.height)
-            return Slot(frame: frame, freeCorner: place.outerCorner, freeArea: free)
+            Slot(frame: moved(frame), freeCorner: place.outerCorner)
         }
         return Star(hull: moved(star.hull), satellites: satellites, places: star.places)
     }
@@ -138,18 +146,23 @@ extension WindowLayout {
         var all: [CGRect] { [hull] + satellites }
     }
 
+    /// The smallest share of their size that the windows round the main window get when the star
+    /// still does not fit at `smallestShare`.
+    static let smallestAroundShare: CGFloat = 0.4
+
     /// A screen narrower than this is loose (a laptop): there, windows can hide one another.
     static let looseWidth: CGFloat = 1920
 
     private static func build(hull: CGSize, satellite: CGSize, count: Int, scale: CGFloat,
-                              cycle: [StarPlace], keepHull: Bool, overlap: CGSize, step: CGSize) -> Built {
+                              cycle: [StarPlace], keepHull: Bool, overlap: CGSize, step: CGSize,
+                              aroundScale: CGFloat = 1) -> Built {
         // On a laptop the hull keeps its size (the user's request: T3 Code bigger). Only the
         // windows round it get smaller, then are pulled onto the screen and can be hidden. On a
         // larger screen the whole star gets smaller, so every window keeps a part in view.
         let hullScale = keepHull ? 1 : scale
         let hullFrame = CGRect(x: 0, y: 0, width: hull.width * hullScale, height: hull.height * hullScale)
-        let w = satellite.width * scale
-        let h = satellite.height * scale
+        let w = satellite.width * scale * aroundScale
+        let h = satellite.height * scale * aroundScale
         // A side window sticks out further than every corner window, in every round, so its
         // outer end shows.
         let rounds = CGFloat(max(0, count - 1) / cycle.count)
@@ -181,24 +194,28 @@ extension WindowLayout {
 
     /// The room for `count` hulls of `size` stacked from top to bottom, each a step down from
     /// the last.
-    public static func stackSize(of size: CGSize, count: Int, step: CGSize = WindowLayout.step) -> CGSize {
+    public static func stackSize(of size: CGSize, count: Int, step: CGSize = WindowLayout.step,
+                                 stack: BoatStack = .straightDown) -> CGSize {
         let steps = CGFloat(max(0, count - 1))
-        return CGSize(width: size.width, height: size.height + steps * step.height)
+        let across = stack == .diagonal ? steps * step.width : 0
+        return CGSize(width: size.width + across, height: size.height + steps * step.height)
     }
 
     /// The hulls' places in `block` (the star's hull): one size, straight down from one another a
     /// step at a time (the user's choice over a diagonal). The arranger puts the hull at the back
     /// at the top and each one further in front a step lower, so every hull shows its top strip.
-    public static func stack(count: Int, in block: CGRect, step: CGSize = WindowLayout.step) -> [Slot] {
+    public static func stack(count: Int, in block: CGRect, step: CGSize = WindowLayout.step,
+                             stack: BoatStack = .straightDown) -> [Slot] {
         guard count > 0 else { return [] }
         let steps = CGFloat(count - 1)
+        let across = stack == .diagonal ? step.width : 0
         // The star can make the block smaller to fit. The steps stay, and the hulls get smaller.
-        let size = CGSize(width: block.width, height: max(1, block.height - steps * step.height))
+        let size = CGSize(width: max(1, block.width - steps * across), height: max(1, block.height - steps * step.height))
         return (0..<count).map { k in
-            let frame = CGRect(x: block.minX,
+            let frame = CGRect(x: block.minX + CGFloat(k) * across,
                                y: block.minY + CGFloat(k) * step.height,
                                width: size.width, height: size.height)
-            return Slot(frame: frame, freeCorner: .topLeft, freeArea: .zero)
+            return Slot(frame: frame, freeCorner: .topLeft)
         }
     }
 

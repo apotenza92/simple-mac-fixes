@@ -203,7 +203,7 @@ public final class WindowArranger: @unchecked Sendable {
         let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front)
         timing.mark("layout")
         let plans = plan.targets.map { target in
-            (element: found[target.id].element, pid: found[target.id].pid, frame: target.trimmed)
+            (element: found[target.id].element, pid: found[target.id].pid, frame: target.frame)
         }
         // A window already in place stays as it is. The windows of different apps are placed at
         // the same time, because each app answers on its own.
