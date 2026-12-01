@@ -19,8 +19,11 @@ public enum MaximizeGap: Int, CaseIterable, Sendable {
         }
     }
 
-    /// The saved choice. A value that is no choice counts as off.
+    /// The choice of a new install: the same 8 points as the system's own fill.
+    public static let standard: MaximizeGap = .small
+
+    /// The saved choice. No saved choice, or a value that is no choice, gives the standard gap.
     public static func resolve(saved: Int?) -> MaximizeGap {
-        saved.flatMap(MaximizeGap.init(rawValue:)) ?? .off
+        saved.flatMap(MaximizeGap.init(rawValue:)) ?? standard
     }
 }

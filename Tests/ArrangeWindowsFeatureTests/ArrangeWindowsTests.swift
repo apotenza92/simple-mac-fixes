@@ -3,6 +3,60 @@ import Foundation
 import XCTest
 @testable import ArrangeWindowsFeature
 
+// The layout tests below were written for the five regions. These give each region the values
+// of its standard zone, so they test the zone engine with today's setup.
+extension LegacyRegion {
+    var standardZone: Zone { ArrangeSetup.standard.zone(id: rawValue)! }
+
+    // What the old region enum held, kept here as the reference for the standard zones.
+    var title: String {
+        switch self {
+        case .topLeft: "Top left"
+        case .topRight: "Top right"
+        case .middle: "Middle"
+        case .bottomLeft: "Bottom left"
+        case .bottomRight: "Bottom right"
+        }
+    }
+
+    var corner: WindowLayout.Corner? {
+        switch self {
+        case .topLeft: .topLeft
+        case .topRight: .topRight
+        case .bottomLeft: .bottomLeft
+        case .bottomRight: .bottomRight
+        case .middle: nil
+        }
+    }
+
+    var windowSize: CGSize {
+        switch self {
+        case .bottomRight: CGSize(width: 768, height: 576)
+        case .topRight: CGSize(width: 960, height: 680)
+        case .bottomLeft: CGSize(width: 1152, height: 768)
+        case .topLeft: CGSize(width: 1280, height: 800)
+        case .middle: CGSize(width: 1440, height: 860)
+        }
+    }
+}
+
+extension WindowLayout {
+    static func slots(count: Int, size: CGSize, region: LegacyRegion, in area: CGRect,
+                      gap: CGFloat = margin) -> [Slot] {
+        let zone = region.standardZone
+        // The middle's places, as the region had them: a diamond in the centre.
+        return slots(count: count, size: size, anchor: zone.anchor,
+                     layout: zone.isMainAndAround ? .diamond : zone.layout, spacing: zone.spacing,
+                     in: area, gap: gap)
+    }
+}
+
+extension AppProfiles {
+    static func size(for app: AppInfo, in region: LegacyRegion, screen: CGSize = referenceArea) -> CGSize {
+        size(for: app, otherAppsSize: region.standardZone.otherAppsSize, screen: screen)
+    }
+}
+
 final class WindowLayoutTests: XCTestCase {
     /// The usable part of a 2560 × 1440 screen, below a 30-point menu bar, above a 74-point Dock.
     private let area = CGRect(x: 0, y: 30, width: 2560, height: 1336)
@@ -17,7 +71,7 @@ final class WindowLayoutTests: XCTestCase {
         sizes.reduce(CGSize.zero) { CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height)) }
     }
 
-    private func layout(_ sizes: [CGSize], region: WindowRegion, in area: CGRect) -> [CGRect] {
+    private func layout(_ sizes: [CGSize], region: LegacyRegion, in area: CGRect) -> [CGRect] {
         let slots = WindowLayout.slots(count: sizes.count, size: largest(sizes), region: region, in: area)
         return zip(sizes, slots).map { WindowLayout.frame(of: $0, in: $1) }
     }
@@ -37,7 +91,7 @@ final class WindowLayoutTests: XCTestCase {
     ]
 
     /// One app of each kind, as the arranger sizes them on `screen`.
-    private func appSizes(_ count: Int, on screen: CGSize, region: WindowRegion) -> [CGSize] {
+    private func appSizes(_ count: Int, on screen: CGSize, region: LegacyRegion) -> [CGSize] {
         let apps = [
             AppInfo(bundleIdentifier: "com.apple.reminders", category: nil, isBrowser: false),
             AppInfo(bundleIdentifier: "com.apple.mail", category: nil, isBrowser: false),
@@ -56,13 +110,11 @@ final class WindowLayoutTests: XCTestCase {
         for screen in screens {
             let inner = screen.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
             for count in 1...8 {
-                var framesByRegion: [WindowRegion: [CGRect]] = [:]
-                var free: [CGRect] = []
-                for region in WindowRegion.allCases {
+                var framesByRegion: [LegacyRegion: [CGRect]] = [:]
+                for region in LegacyRegion.allCases {
                     let sizes = appSizes(count, on: screen.size, region: region)
                     let slots = WindowLayout.slots(count: count, size: largest(sizes), region: region, in: screen)
                     framesByRegion[region] = zip(sizes, slots).map { WindowLayout.frame(of: $0, in: $1) }
-                    if region.isPriority { free = slots.map(\.freeArea) }
                 }
                 for (region, frames) in framesByRegion {
                     for (index, frame) in frames.enumerated() {
@@ -75,17 +127,6 @@ final class WindowLayoutTests: XCTestCase {
                         XCTAssertTrue(hasFreeCorner, "\(screen.size) \(region) window \(index) of \(count) has no part to click")
                     }
                 }
-                // Chat stays in reach from every other region, and the cut leaves the others usable.
-                let untrimmed = Array(framesByRegion.filter { !$0.key.isPriority }.values.joined())
-                let others = untrimmed.map { WindowLayout.trim($0, avoiding: free) }
-                for area in free {
-                    let point = CGPoint(x: area.midX, y: area.midY)
-                    XCTAssertFalse(others.contains { $0.contains(point) }, "\(screen.size) \(count): chat covered")
-                }
-                for (before, after) in zip(untrimmed, others) {
-                    XCTAssertGreaterThan(after.width * after.height, before.width * before.height * 0.6,
-                                         "\(screen.size) \(count): \(before) cut to \(after)")
-                }
             }
         }
     }
@@ -94,7 +135,7 @@ final class WindowLayoutTests: XCTestCase {
         let air = CGRect(x: 0, y: 33, width: 1470, height: 923)
         let inner = air.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
         let size = CGSize(width: 900, height: 700)
-        for region in WindowRegion.allCases {
+        for region in LegacyRegion.allCases {
             for slot in WindowLayout.slots(count: 12, size: size, region: region, in: air) {
                 XCTAssertTrue(inner.contains(slot.frame), "\(region): \(slot.frame)")
                 XCTAssertGreaterThanOrEqual(slot.frame.width, size.width * WindowLayout.smallestShare - 1)
@@ -122,7 +163,7 @@ final class WindowLayoutTests: XCTestCase {
     }
 
     func testEveryWindowKeepsACornerOutsideTheOthersOfItsRegion() {
-        for region in WindowRegion.allCases {
+        for region in LegacyRegion.allCases {
             for count in 1...12 {
                 for seed in 0..<4 {
                     let frames = layout(sizes(count, seed: seed), region: region, in: area)
@@ -143,7 +184,7 @@ final class WindowLayoutTests: XCTestCase {
 
     func testCornerRegionsKeepTheirWindowsTightInTheCorner() {
         let inner = area.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
-        for region in WindowRegion.allCases {
+        for region in LegacyRegion.allCases {
             guard let corner = region.corner else { continue }
             for count in 1...8 {
                 let frames = layout(sizes(count, seed: count), region: region, in: area)
@@ -158,34 +199,6 @@ final class WindowLayoutTests: XCTestCase {
                 }
             }
         }
-    }
-
-    func testChatStaysInReachWhicheverWindowIsInFront() {
-        for count in 1...8 {
-            let chatSizes = Array(repeating: AppShape.chat.size, count: count)
-            let chat = WindowLayout.slots(count: count, size: AppShape.chat.size, region: .bottomRight, in: area)
-            let free = chat.map(\.freeArea)
-            var others: [CGRect] = []
-            for region in WindowRegion.allCases where !region.isPriority {
-                others += layout(sizes(6, seed: count), region: region, in: area)
-                    .map { WindowLayout.trim($0, avoiding: free) }
-            }
-            let chatFrames = zip(chatSizes, chat).map { WindowLayout.frame(of: $0, in: $1) }
-            for (index, slot) in chat.enumerated() {
-                let point = CGPoint(x: slot.freeArea.midX, y: slot.freeArea.midY)
-                XCTAssertTrue(chatFrames[index].contains(point))
-                let covering = (others + chatFrames.enumerated().filter { $0.offset != index }.map(\.element))
-                    .filter { $0.contains(point) }
-                XCTAssertTrue(covering.isEmpty, "chat window \(index) of \(count) is covered by \(covering)")
-            }
-        }
-    }
-
-    func testTrimKeepsTheLargestPart() {
-        let frame = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let trimmed = WindowLayout.trim(frame, avoiding: [CGRect(x: 900, y: 700, width: 48, height: 32)])
-        XCTAssertEqual(trimmed, CGRect(x: 0, y: 0, width: 900, height: 800))
-        XCTAssertEqual(WindowLayout.trim(frame, avoiding: [CGRect(x: 2000, y: 0, width: 10, height: 10)]), frame)
     }
 
     /// Points along a window's edges that, when outside every other window, show it.
@@ -206,8 +219,11 @@ final class WindowLayoutTests: XCTestCase {
                 let inner = screen.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
                 for (index, frame) in frames.enumerated() {
                     XCTAssertTrue(inner.contains(frame), "\(screen.size) \(count): \(frame) is off the screen")
-                    // On a small screen windows stay usable and may hide one another.
-                    guard screen.width >= 1920 else { continue }
+                    // On a small screen windows stay usable and may hide one another. With the
+                    // defaults of 50% overlap and 75% size (the owner's choice), a 1920 screen keeps
+                    // every window in view up to 12 windows round the main window; at 13 the first
+                    // window of the second round can be hidden.
+                    guard screen.width >= 2560 || (screen.width >= 1920 && count <= 12) else { continue }
                     let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
                     let shows = handles(of: frame).contains { point in !others.contains { $0.contains(point) } }
                     XCTAssertTrue(shows, "\(screen.size) star window \(index) of \(count + 1) has no part to click")
@@ -238,13 +254,13 @@ final class WindowLayoutTests: XCTestCase {
             }
         }
         XCTAssertTrue(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.butterpaper.desktop.beta", category: nil, isBrowser: false)))
+        XCTAssertTrue(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.microsoft.Excel", category: "public.app-category.productivity", isBrowser: false)))
         XCTAssertFalse(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.apple.finder", category: nil, isBrowser: false)))
     }
 
-    func testAnUltrawideHasTwoMiddles() {
+    func testTwoMiddlesSitSideBySide() {
         let ultrawide = CGRect(x: 0, y: 30, width: 3440, height: 1336)
-        XCTAssertTrue(WindowLayout.hasTwoMiddles(ultrawide))
-        XCTAssertFalse(WindowLayout.hasTwoMiddles(area))
+        XCTAssertEqual(WindowLayout.middleArea(0, of: ultrawide, count: 1), ultrawide)
         let left = WindowLayout.middleArea(0, of: ultrawide)
         let right = WindowLayout.middleArea(1, of: ultrawide)
         XCTAssertLessThan(left.midX, right.midX)
@@ -254,6 +270,18 @@ final class WindowLayoutTests: XCTestCase {
         let one = WindowLayout.star(hull: hull, satellite: CGSize(width: 900, height: 600), count: 2, in: left)
         let two = WindowLayout.star(hull: hull, satellite: CGSize(width: 900, height: 600), count: 2, in: right)
         XCTAssertLessThan(one.hull.intersection(two.hull).width, 200)
+    }
+
+    func testThreeMiddlesSitSideBySideInsideTheRoom() {
+        let middles = (0..<3).map { WindowLayout.middleArea($0, of: area, count: 3) }
+        XCTAssertEqual(middles.map(\.midX), [area.minX + area.width * 0.2, area.midX, area.minX + area.width * 0.8])
+        for middle in middles {
+            XCTAssertTrue(area.contains(middle))
+            XCTAssertEqual(middle.width, area.width * 0.4, accuracy: 0.01)
+        }
+        XCTAssertEqual(WindowLayout.middleOrder(count: 1), [0])
+        XCTAssertEqual(WindowLayout.middleOrder(count: 2), [1, 0])
+        XCTAssertEqual(WindowLayout.middleOrder(count: 3), [1, 2, 0])
     }
 
     func testTheHullStaysInTheCentreOnALaptop() {
@@ -266,19 +294,21 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(star.satellites[0].frame.maxX, laptop.maxX)
     }
 
-    func testTheStarFillsCornersFirstThenSides() {
+    func testTheStarFillsOneRoundClockwiseFromTheTopRight() {
         let hull = CGSize(width: 1440, height: 860)
         let star = WindowLayout.star(hull: hull, satellite: hull, count: 6, in: area)
         let h = star.hull
         let s = star.satellites.map(\.frame)
-        // The corners clockwise from the top right, then the right side and the left side.
+        // One unbroken round: top right, right, bottom right, bottom left, left, top left.
         XCTAssertTrue(s[0].maxX > h.maxX && s[0].minY < h.minY, "top right")
-        XCTAssertTrue(s[1].maxX > h.maxX && s[1].maxY > h.maxY, "bottom right")
-        XCTAssertTrue(s[2].minX < h.minX && s[2].maxY > h.maxY, "bottom left")
-        XCTAssertTrue(s[3].minX < h.minX && s[3].minY < h.minY, "top left")
+        XCTAssertTrue(s[1].maxX > h.maxX && abs(s[1].midY - h.midY) < h.height / 4, "right")
+        XCTAssertTrue(s[2].maxX > h.maxX && s[2].maxY > h.maxY, "bottom right")
+        XCTAssertTrue(s[3].minX < h.minX && s[3].maxY > h.maxY, "bottom left")
+        XCTAssertTrue(s[4].minX < h.minX && abs(s[4].midY - h.midY) < h.height / 4, "left")
+        XCTAssertTrue(s[5].minX < h.minX && s[5].minY < h.minY, "top left")
         // Sides stick out further than the corners.
-        XCTAssertGreaterThan(s[4].maxX, s[0].maxX)
-        XCTAssertLessThan(s[5].minX, s[3].minX)
+        XCTAssertGreaterThan(s[1].maxX, s[0].maxX)
+        XCTAssertLessThan(s[4].minX, s[5].minX)
         // Windows round the hull are smaller than it.
         XCTAssertLessThan(s[0].width, h.width)
         XCTAssertEqual(h.midX, area.midX, accuracy: 2)
@@ -301,7 +331,7 @@ final class WindowLayoutTests: XCTestCase {
     func testWindowsStayOnTheScreenWithTheGap() {
         for gap: CGFloat in [0, 8, 16, 32] {
             let inner = area.insetBy(dx: gap, dy: gap)
-            for region in WindowRegion.allCases {
+            for region in LegacyRegion.allCases {
                 for count in 1...20 {
                     let slots = WindowLayout.slots(count: count, size: CGSize(width: 1440, height: 1000),
                                                    region: region, in: area, gap: gap)
@@ -322,7 +352,7 @@ final class WindowLayoutTests: XCTestCase {
 
     func testRegionsStartInTheirCorner() {
         let inner = area.insetBy(dx: 8, dy: 8)
-        func block(_ region: WindowRegion) -> CGRect {
+        func block(_ region: LegacyRegion) -> CGRect {
             WindowLayout.slots(count: 4, size: CGSize(width: 800, height: 600), region: region, in: area)
                 .map(\.frame).reduce(CGRect.null) { $0.union($1) }
         }
@@ -346,7 +376,7 @@ final class WindowLayoutTests: XCTestCase {
     }
 
     func testArrangingAgainKeepsEachWindowInItsPlace() {
-        for region in WindowRegion.allCases {
+        for region in LegacyRegion.allCases {
             let sizes = sizes(6, seed: 1)
             let frames = layout(sizes, region: region, in: area)
             let slots = WindowLayout.slots(count: 6, size: largest(sizes), region: region, in: area)
@@ -358,67 +388,43 @@ final class WindowLayoutTests: XCTestCase {
     }
 }
 
-final class AppRegionsTests: XCTestCase {
+final class AppProfilesTests: XCTestCase {
     private func app(_ id: String?, category: String? = nil, browser: Bool = false) -> AppInfo {
         AppInfo(bundleIdentifier: id, category: category, isBrowser: browser)
     }
 
+    private func zone(_ app: AppInfo) -> String {
+        AppZones.zone(for: app, in: .standard)
+    }
+
     func testKnownApps() {
-        let regions = AppRegions()
-        XCTAssertEqual(regions.region(for: app("com.ardia.browser")), .topLeft)
-        XCTAssertEqual(regions.region(for: app("io.raindrop.macapp")), .topRight)
-        XCTAssertEqual(regions.region(for: app("com.t3tools.t3code", category: "public.app-category.developer-tools")),
-                       .middle)
-        XCTAssertEqual(regions.region(for: app("com.apple.finder")), .middle)
-        XCTAssertEqual(regions.region(for: app("com.apple.mail", category: "public.app-category.productivity")),
-                       .bottomLeft)
+        XCTAssertEqual(zone(app("com.ardia.browser")), "topLeft")
+        XCTAssertEqual(zone(app("io.raindrop.macapp")), "topRight")
+        XCTAssertEqual(zone(app("com.t3tools.t3code", category: "public.app-category.developer-tools")), "middle")
+        XCTAssertEqual(zone(app("com.apple.finder")), "middle")
+        XCTAssertEqual(zone(app("com.apple.mail", category: "public.app-category.productivity")), "bottomLeft")
     }
 
     func testAppsSortThemselvesByTheirCategory() {
-        let regions = AppRegions()
-        XCTAssertEqual(regions.region(for: app("net.whatsapp.WhatsApp", category: "public.app-category.social-networking")),
-                       .bottomRight)
-        XCTAssertEqual(regions.region(for: app("com.spotify.client", category: "public.app-category.music")), .topRight)
-        XCTAssertEqual(regions.region(for: app("app.reeder", category: "public.app-category.news")), .topRight)
-        XCTAssertEqual(regions.region(for: app("com.microsoft.Excel", category: "public.app-category.productivity")),
-                       .middle)
+        XCTAssertEqual(zone(app("net.whatsapp.WhatsApp", category: "public.app-category.social-networking")), "bottomRight")
+        XCTAssertEqual(zone(app("com.spotify.client", category: "public.app-category.music")), "topRight")
+        XCTAssertEqual(zone(app("app.reeder", category: "public.app-category.news")), "topRight")
+        XCTAssertEqual(zone(app("com.microsoft.Excel", category: "public.app-category.productivity")), "middle")
     }
 
     func testBrowsersGoTopLeftAndOtherAppsToTheMiddle() {
-        let regions = AppRegions()
-        XCTAssertEqual(regions.region(for: app("com.google.Chrome", browser: true)), .topLeft)
-        XCTAssertEqual(regions.region(for: app("com.example.unknown")), .middle)
-        XCTAssertEqual(regions.region(for: app(nil)), .middle)
+        XCTAssertEqual(zone(app("com.google.Chrome", browser: true)), "topLeft")
+        XCTAssertEqual(zone(app("com.example.unknown")), "middle")
+        XCTAssertEqual(zone(app(nil)), "middle")
     }
 
     func testBetaBuildsMatchTheirApp() {
-        let regions = AppRegions()
-        XCTAssertEqual(regions.region(for: app("com.butterpaper.desktop.beta")), .middle)
-        XCTAssertEqual(regions.region(for: app("com.apple.mail.beta")), .bottomLeft)
+        XCTAssertEqual(zone(app("com.butterpaper.desktop.beta")), "middle")
+        XCTAssertEqual(zone(app("com.apple.mail.beta")), "bottomLeft")
         // A longer identifier that only starts the same is another app.
-        XCTAssertEqual(regions.region(for: app("com.apple.mailextra")), .middle)
-    }
-
-    func testAChoiceWinsOverEverything() {
-        var regions = AppRegions()
-        regions.choose(.middle, for: "com.apple.mail")
-        regions.choose(.topRight, for: "net.whatsapp.WhatsApp")
-        XCTAssertEqual(regions.region(for: app("com.apple.mail")), .middle)
-        XCTAssertEqual(regions.region(for: app("net.whatsapp.WhatsApp", category: "public.app-category.social-networking")),
-                       .topRight)
-        regions.clearChoice(for: "com.apple.mail")
-        XCTAssertEqual(regions.region(for: app("com.apple.mail")), .bottomLeft)
-    }
-
-    func testChoicesAreSaved() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ArrangeWindowsTests"))
-        defaults.removePersistentDomain(forName: "ArrangeWindowsTests")
-        XCTAssertEqual(AppRegions.load(from: defaults), AppRegions())
-        var regions = AppRegions()
-        regions.choose(.topRight, for: "com.example.app")
-        regions.save(to: defaults)
-        XCTAssertEqual(AppRegions.load(from: defaults), regions)
-        defaults.removePersistentDomain(forName: "ArrangeWindowsTests")
+        XCTAssertEqual(zone(app("com.apple.mailextra")), "middle")
+        XCTAssertEqual(AppProfiles.shape(for: app("com.apple.mail.beta")), .threePanes)
+        XCTAssertNil(AppProfiles.shape(for: app("com.apple.mailextra")))
     }
 
     func testSizesFollowACurve() {
@@ -426,7 +432,7 @@ final class AppRegionsTests: XCTestCase {
         // (the user's request: a browser was larger on 1080p than on 2560).
         let screens = [CGSize(width: 1280, height: 775), AppProfiles.compactArea, CGSize(width: 1512, height: 907),
                        CGSize(width: 1920, height: 1012), AppProfiles.referenceArea, CGSize(width: 3840, height: 2060)]
-        let apps: [(AppInfo, WindowRegion)] = [
+        let apps: [(AppInfo, LegacyRegion)] = [
             (AppInfo(bundleIdentifier: "company.thebrowser.Browser", category: nil, isBrowser: true), .topLeft),
             (app("com.apple.mail"), .bottomLeft), (app("app.reeder"), .topRight), (app("com.apple.MobileSMS"), .bottomRight),
             (app("com.apple.reminders"), .bottomLeft), (app("com.apple.Music"), .topRight),
@@ -472,8 +478,10 @@ final class AppRegionsTests: XCTestCase {
     }
 
     func testT3CodeIsTheRightHull() {
-        XCTAssertTrue(AppProfiles.isRightHull(app("com.t3tools.t3code")))
-        XCTAssertFalse(AppProfiles.isRightHull(app("com.butterpaper.desktop")))
+        // The first listed main app is hull 1: T3 Code, and not Butter Paper.
+        let zones = AppZones(setup: .standard)
+        XCTAssertEqual(PlanApp(info: app("com.t3tools.t3code"), zones: zones, screen: AppProfiles.referenceArea).mainRank, 0)
+        XCTAssertNil(PlanApp(info: app("com.butterpaper.desktop"), zones: zones, screen: AppProfiles.referenceArea).mainRank)
     }
 
     func testFinderIsWideEnoughForItsToolbar() {
@@ -489,7 +497,7 @@ final class AppRegionsTests: XCTestCase {
     }
 
     func testShapesFollowTheSlidingScale() {
-        func ratio(_ id: String, _ category: String? = nil, _ region: WindowRegion, screen: CGSize = AppProfiles.referenceArea) -> CGFloat {
+        func ratio(_ id: String, _ category: String? = nil, _ region: LegacyRegion, screen: CGSize = AppProfiles.referenceArea) -> CGFloat {
             let size = AppProfiles.size(for: app(id, category: category), in: region, screen: screen)
             return (size.width / size.height * 100).rounded() / 100
         }
@@ -518,14 +526,17 @@ final class AppRegionsTests: XCTestCase {
     }
 
     func testTheUsersOrder() {
-        let regions = AppRegions()
+        // Each app is in front of the next one in its zone's list. (The two Messenger builds
+        // shared a place before zones; now one is next.)
+        let zones = AppZones(setup: .standard)
         let chat = ["com.apple.MobileSMS", "com.facebook.messenger.desktop.beta", "net.whatsapp.WhatsApp",
-                    "org.whispersystems.signal-desktop"].map { regions.rank(for: app($0)) }
-        XCTAssertEqual(chat, [0, 1, 2, 3])
+                    "org.whispersystems.signal-desktop"].map { zones.rank(for: app($0)) }
+        XCTAssertEqual(chat.compactMap { $0 }.count, 4)
+        XCTAssertEqual(chat.compactMap { $0 }, chat.compactMap { $0 }.sorted())
         let organise = ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"]
-            .map { regions.rank(for: app($0)) }
+            .map { zones.rank(for: app($0)) }
         XCTAssertEqual(organise, [0, 1, 2, 3])
-        XCTAssertNil(regions.rank(for: app("com.apple.mobilephone")))
+        XCTAssertNil(zones.rank(for: app("com.apple.mobilephone")))
     }
 
     func testShapes() {

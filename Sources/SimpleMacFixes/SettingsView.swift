@@ -178,6 +178,9 @@ struct SettingsView: View {
                     .padding(.leading, 20)
                     .disabled(!features.isActive(.greenButtonMaximize))
                 }
+                if feature == .fitDock {
+                    dockMagnificationPicker
+                }
                 if isLastInArea(feature, of: group) {
                     conflictNote(for: feature.conflictArea,
                                  active: Feature.allCases.contains { $0.conflictArea == feature.conflictArea && features.isActive($0) })
@@ -188,24 +191,38 @@ struct SettingsView: View {
         }
     }
 
+    /// 1 is Off; the largest choice depends on the Dock's size, since the Dock can grow an
+    /// icon to 128 points at most.
+    private var dockMagnificationPicker: some View {
+        let choices = FitDockFeature.magnificationChoices(tileSize: FitDockFeature.currentTileSize() ?? 48)
+        let shown = min(features.dockMagnification, choices.last ?? 1)
+        return Picker(selection: Binding(
+            get: { choices.min { abs($0 - shown) < abs($1 - shown) } ?? 1 },
+            set: { features.dockMagnification = $0 }
+        )) {
+            ForEach(choices, id: \.self) { factor in
+                Text(factor <= 1 ? "Off" : String(format: "%.1f×", factor)).tag(factor)
+            }
+        } label: {
+            Text("Magnification")
+            Text("How much the icon under the pointer grows, as a multiple of the Dock's size.")
+        }
+        .padding(.leading, 20)
+        .disabled(!features.isActive(.fitDock))
+    }
+
     @ViewBuilder
     private var arrangeWindows: some View {
         Section {
-            ForEach(WindowRegion.allCases, id: \.self) { region in
-                RegionRow(region: region, features: features)
-            }
             HStack {
-                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
+                Button("Edit Zones…") { features.openZoneEditor() }
                 Spacer()
-                Button("Copy Link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(AppIdentity.arrangeWindowsLink, forType: .string)
-                }
+                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
             }
         } header: {
             heading("Arrange windows",
-                    "Puts each kind of app in a corner of the main screen or in the middle, at a size that shows "
-                        + "its sidebars. A part of every window stays in view to click. Use Edit to move an app.")
+                    "Puts each kind of app in its own zone of the screen, at a size that shows its sidebars. "
+                        + "A part of every window stays in view to click.")
         }
     }
 
@@ -521,60 +538,6 @@ extension SettingsTabsController {
     private static func scrollViews(in view: NSView) -> [NSScrollView] {
         if let scrollView = view as? NSScrollView { return [scrollView] }
         return view.subviews.flatMap { scrollViews(in: $0) }
-    }
-}
-
-/// One region with the installed apps that go there, and a menu to move an app to
-/// another region or back to where the app sorts it by itself.
-private struct RegionRow: View {
-    let region: WindowRegion
-    @ObservedObject var features: FeatureController
-
-    var body: some View {
-        let regions = features.appRegions
-        let apps = features.installedApps.filter { regions.region(for: $0.info) == region }
-        LabeledContent {
-            Menu("Edit") {
-                Button("Add App…") { addApp() }
-                if !apps.isEmpty { Divider() }
-                ForEach(apps) { app in
-                    Menu(app.name) {
-                        ForEach(WindowRegion.allCases.filter { $0 != region }, id: \.self) { other in
-                            Button("Move to \(other.title)") { choose(other, for: app) }
-                        }
-                        if let id = app.info.bundleIdentifier, regions.isChosen(id) {
-                            Divider()
-                            Button("Sort Automatically") { features.appRegions.clearChoice(for: id) }
-                        }
-                    }
-                }
-            }
-            .fixedSize()
-        } label: {
-            Text(region.title)
-            Text(apps.isEmpty ? region.kind : region.kind + ": " + apps.map(\.name).joined(separator: ", "))
-                .lineLimit(2)
-        }
-    }
-
-    private func choose(_ region: WindowRegion, for app: InstalledApp) {
-        guard let id = app.info.bundleIdentifier else { return }
-        features.appRegions.choose(region, for: id)
-    }
-
-    /// An app added here leaves any other region.
-    private func addApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK else { return }
-        var regions = features.appRegions
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier { regions.choose(region, for: id) }
-        }
-        features.appRegions = regions
     }
 }
 

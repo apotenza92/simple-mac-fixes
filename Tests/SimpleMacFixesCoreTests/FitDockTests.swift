@@ -16,7 +16,32 @@ final class FitDockTests: XCTestCase {
         }
     }
 
-    func testOffByDefaultForNewInstalls() {
-        XCTAssertFalse(Feature.fitDock.enabledByDefault)
+    func testSizesAreTheOptionDragSnaps() {
+        XCTAssertEqual(FitDockFeature.tileSizes, [16, 32, 48, 64, 80, 96, 112, 128])
+    }
+
+    func testMagnificationChoicesGoUpToTheLargestMagnifiedSize() {
+        for (tile, largest) in [(32.0, 4.0), (48.0, 2.6), (64.0, 2.0), (128.0, 1.1)] {
+            let choices = FitDockFeature.magnificationChoices(tileSize: CGFloat(tile))
+            XCTAssertEqual(choices.first, 1)
+            XCTAssertEqual(choices[1], 1.1)
+            XCTAssertEqual(choices.last, largest)
+        }
+    }
+
+    func testMagnifiedSizeIsAMultipleOfTheDockSize() {
+        XCTAssertNil(FitDockFeature.magnifiedSize(tileSize: 48, factor: 1))
+        XCTAssertEqual(FitDockFeature.magnifiedSize(tileSize: 48, factor: 1.5), 72)
+        XCTAssertEqual(FitDockFeature.magnifiedSize(tileSize: 32, factor: 1.1), 35)
+        XCTAssertEqual(FitDockFeature.magnifiedSize(tileSize: 64, factor: 3), 128)
+    }
+
+    func testMagnificationIsTwiceTheDockSizeByDefault() {
+        XCTAssertEqual(FitDockFeature.standardMagnification, 2)
+        XCTAssertEqual(FitDockFeature.magnifiedSize(tileSize: 32, factor: FitDockFeature.standardMagnification), 64)
+    }
+
+    func testOnByDefault() {
+        XCTAssertTrue(Feature.fitDock.enabledByDefault)
     }
 }

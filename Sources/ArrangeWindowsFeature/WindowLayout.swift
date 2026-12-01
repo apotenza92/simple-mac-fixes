@@ -1,14 +1,14 @@
 import CoreGraphics
 
-/// Where each window of one region goes.
+/// Where each window of one zone goes.
 ///
 /// A window always shows a part to click when one of its corners is outside every other
-/// window of its region: then that corner shows whichever of them is in front. A corner
-/// region puts every window's corner on the screen's corner, one step apart along the edges,
-/// so the windows stay tight in the corner. The middle goes round a diamond, each window the
-/// furthest out in one of four directions, which needs about half the room of a diagonal.
+/// window of its zone: then that corner shows whichever of them is in front. Steps into the
+/// corner puts every window's corner on the screen's corner, one step apart along the edges,
+/// so the windows stay tight in the corner. A diamond puts each window the furthest out in one
+/// of four directions, which needs about half the room of a diagonal.
 ///
-/// Every place (a slot) is the size of the largest window of the region. A smaller window
+/// Every place (a slot) is the size of the largest window of the zone. A smaller window
 /// sits against its slot's free corner, so that corner stays free.
 public enum WindowLayout {
     /// The space between the windows and the edges of the screen when none is given.
@@ -43,27 +43,41 @@ public enum WindowLayout {
     public struct Slot: Equatable, Sendable {
         public let frame: CGRect
         public let freeCorner: Corner
-        /// The part at the free corner that no other place of the region covers.
-        public let freeArea: CGRect
     }
 
-    /// The places for `count` windows in screen coordinates with y down. `area` is the part
-    /// of the screen that windows can use (without the menu bar and the Dock). `size` is the
-    /// largest window of the region. When the places do not fit, they come closer first,
-    /// then get smaller.
-    public static func slots(count: Int, size: CGSize, region: WindowRegion, in area: CGRect,
+    /// The places for `count` windows in screen coordinates with y down. `area` is the zone's
+    /// room: the part of the screen that windows can use (without the menu bar and the Dock), or
+    /// a share of it. `size` is the largest window of the zone. The anchor puts the block of places
+    /// in a corner, along an edge (centred on it) or in the middle of the room. When the places
+    /// do not fit, they come closer first, then get smaller.
+    /// `.mainAndAround` is not a pattern of places (see `star`); here it gives a diamond.
+    public static func slots(count: Int, size: CGSize, anchor: ZoneAnchor, layout: ZoneLayout,
+                             spacing: ZoneSpacing = .normal, in area: CGRect,
                              gap: CGFloat = margin) -> [Slot] {
         guard count > 0 else { return [] }
         let inner = area.insetBy(dx: gap, dy: gap)
-        // A corner region keeps its windows tight in the screen's corner, at the user's request:
-        // each window touches the corner with its own corner, and the windows step along the
-        // screen's edges from there. Each window's corner on the screen's corner is then outside
-        // every other window, whatever their sizes, and all those corners lie in one small area
-        // (for chat, the area other regions keep clear: `trim`). The middle goes round a diamond.
-        let points = region.corner.map { chain(count: count, towards: $0) } ?? diamond(count: count)
+        // Steps into the corner keeps the windows tight in the screen's corner, at the user's
+        // request: each window touches the corner with its own corner, and the windows step along
+        // the screen's edges from there. Each window's corner on the screen's corner is then
+        // outside every other window, whatever their sizes, and all those corners lie in one small
+        // area (for chat, the area other zones keep clear: `trim`).
+        let stepsCorner: Corner? = if case .cornerSteps = layout { anchor.corner } else { nil }
+        let points: [(x: Int, y: Int)]
+        if let stepsCorner {
+            points = chain(count: count, towards: stepsCorner)
+        } else if case .diagonal = layout {
+            // At a corner place the steps go along that corner's diagonal, out of the corner.
+            switch anchor.corner {
+            case .topRight?, .bottomLeft?: points = (0..<count).map { (count - 1 - $0, $0) }
+            default: points = diagonal(count: count)
+            }
+        } else {
+            points = diamond(count: count)
+        }
         let span = CGFloat(points.map(\.x).max() ?? 0)
         let spanDown = CGFloat(points.map(\.y).max() ?? 0)
-        var step = Self.step
+        var step = spacing.step
+        let minimumStep = spacing.minimumStep
         var width = min(size.width, inner.width)
         var height = min(size.height, inner.height)
         // Windows get no smaller than `smallestShare` of their size. On a small screen the
@@ -81,14 +95,7 @@ public enum WindowLayout {
         width = width.rounded(.down)
         height = height.rounded(.down)
         let block = CGSize(width: width + span * step.width, height: height + spanDown * step.height)
-        let origin: CGPoint
-        switch region {
-        case .topLeft: origin = CGPoint(x: inner.minX, y: inner.minY)
-        case .topRight: origin = CGPoint(x: inner.maxX - block.width, y: inner.minY)
-        case .bottomLeft: origin = CGPoint(x: inner.minX, y: inner.maxY - block.height)
-        case .bottomRight: origin = CGPoint(x: inner.maxX - block.width, y: inner.maxY - block.height)
-        case .middle: origin = CGPoint(x: inner.midX - block.width / 2, y: inner.midY - block.height / 2)
-        }
+        let origin = anchor.origin(of: block, in: inner)
         let frames = points.map { point in
             keep(CGRect(x: (origin.x + CGFloat(point.x) * step.width).rounded(),
                         y: (origin.y + CGFloat(point.y) * step.height).rounded(),
@@ -96,13 +103,9 @@ public enum WindowLayout {
         }
         let centre = CGPoint(x: span / 2, y: spanDown / 2)
         return frames.enumerated().map { index, frame in
-            let corner = region.corner
+            let corner = stepsCorner
                 ?? freeCorner(of: index, in: frames, towards: points[index], from: centre)
-            let point = corner.point(of: frame)
-            let freeArea = CGRect(x: corner == .topLeft || corner == .bottomLeft ? point.x : point.x - step.width,
-                                  y: corner == .topLeft || corner == .topRight ? point.y : point.y - step.height,
-                                  width: step.width, height: step.height)
-            return Slot(frame: frame, freeCorner: corner, freeArea: freeArea)
+            return Slot(frame: frame, freeCorner: corner)
         }
     }
 
@@ -139,25 +142,9 @@ public enum WindowLayout {
                width: min(frame.width, area.width), height: min(frame.height, area.height))
     }
 
-    /// A window of another region made smaller where it would cover `areas` (the free parts
-    /// of the chat windows): cut from the side that keeps the most of it.
-    public static func trim(_ frame: CGRect, avoiding areas: [CGRect]) -> CGRect {
-        var frame = frame
-        for area in areas where frame.intersects(area) {
-            let options = [
-                CGRect(x: frame.minX, y: frame.minY, width: area.minX - frame.minX, height: frame.height),
-                CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: area.minY - frame.minY),
-                CGRect(x: area.maxX, y: frame.minY, width: frame.maxX - area.maxX, height: frame.height),
-                CGRect(x: frame.minX, y: area.maxY, width: frame.width, height: frame.maxY - area.maxY),
-            ].filter { $0.width > 0 && $0.height > 0 }
-            frame = options.max { $0.width * $0.height < $1.width * $1.height } ?? frame
-        }
-        return frame
-    }
-
     /// Places in a line across the screen's corner, in steps: each window's corner on the
     /// screen's corner is one step along each edge from the last. Corner points, in steps from
-    /// the region's corner: (0, n-1), (1, n-2) … (n-1, 0).
+    /// the zone's corner: (0, n-1), (1, n-2) … (n-1, 0).
     static func chain(count: Int, towards corner: Corner) -> [(x: Int, y: Int)] {
         (0..<count).map { k in
             switch corner {
@@ -200,7 +187,7 @@ public enum WindowLayout {
         return result
     }
 
-    /// Which window goes to which slot, when some apps have a place in their region's order:
+    /// Which window goes to which slot, when some apps have a place in their zone's order:
     /// those take the slots in `fillOrder`, first app first (windows of one app keep the order
     /// they are in now along `fillOrder`); the others go to the nearest free slots (`assign`).
     public static func order(ranks: [Int?], current: [CGRect], sizes: [CGSize], slots: [Slot],
@@ -230,6 +217,12 @@ public enum WindowLayout {
             let ta = self.frame(of: size, in: slots[a]), tb = self.frame(of: size, in: slots[b])
             return hypot(frame.minX - ta.minX, frame.minY - ta.minY) < hypot(frame.minX - tb.minX, frame.minY - tb.minY)
         } ?? 0
+    }
+
+    /// Places in the classic cascade: each a step down and to the right of the last. Needs about
+    /// twice the room of a diamond (8 windows: 7 steps each way, against 4).
+    static func diagonal(count: Int) -> [(x: Int, y: Int)] {
+        (0..<count).map { ($0, $0) }
     }
 
     /// Places on the edge of a diamond, in steps, spread evenly round it: from the top
@@ -262,5 +255,56 @@ public enum WindowLayout {
             let point = corner.inside(frames[index])
             return !others.contains { $0.contains(point) }
         } ?? facing
+    }
+}
+
+extension ZoneAnchor {
+    /// -1 at the left, 0 in the middle, 1 at the right.
+    var across: Int {
+        switch self {
+        case .topLeft, .left, .bottomLeft: -1
+        case .top, .middle, .bottom: 0
+        case .topRight, .right, .bottomRight: 1
+        }
+    }
+
+    /// -1 at the top, 0 in the middle, 1 at the bottom.
+    var down: Int {
+        switch self {
+        case .topLeft, .top, .topRight: -1
+        case .left, .middle, .right: 0
+        case .bottomLeft, .bottom, .bottomRight: 1
+        }
+    }
+
+    /// The share of the room, across or down, that a Main and around zone away from the middle
+    /// takes at its place. The whole room made the star fill the screen, so a zone at a corner
+    /// showed in the middle (the owner's report).
+    static let placedStarShare: CGFloat = 2.0 / 3.0
+
+    /// The part of `room` that a Main and around zone at this place builds its star in: the whole
+    /// room in the middle; at an edge or a corner, `placedStarShare` of the room along each
+    /// direction the place leans to, against those edges.
+    func starRoom(in room: CGRect) -> CGRect {
+        let width = across == 0 ? room.width : (room.width * Self.placedStarShare).rounded()
+        let height = down == 0 ? room.height : (room.height * Self.placedStarShare).rounded()
+        return CGRect(origin: origin(of: CGSize(width: width, height: height), in: room),
+                      size: CGSize(width: width, height: height))
+    }
+
+    /// Where a block of `size` starts in `inner`: against the anchor's edges, centred along the
+    /// others.
+    func origin(of size: CGSize, in inner: CGRect) -> CGPoint {
+        let x = switch across {
+        case -1: inner.minX
+        case 1: inner.maxX - size.width
+        default: inner.midX - size.width / 2
+        }
+        let y = switch down {
+        case -1: inner.minY
+        case 1: inner.maxY - size.height
+        default: inner.midY - size.height / 2
+        }
+        return CGPoint(x: x, y: y)
     }
 }
