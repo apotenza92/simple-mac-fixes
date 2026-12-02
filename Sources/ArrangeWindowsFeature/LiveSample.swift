@@ -167,7 +167,8 @@ public struct LiveSample: Sendable, Equatable {
     /// placeholder is the size of the first open boat (else of a main window), so an around one is
     /// as large as Size lets it be, and the Size choice shows. The other layouts: three windows, at the zone's size for other apps.
     static func placeholders(for zone: Zone, open: [PlanApp], screen: CGSize) -> [PlanApp] {
-        guard case .mainAndAround(let values) = zone.layout else {
+        // The settings of this kind of display (`Zone.screens`), as the planner takes them.
+        guard let values = zone.values(on: ScreenKind(area: screen)) else {
             let size = AppProfiles.size(for: AppInfo(bundleIdentifier: nil, category: nil, isBrowser: false),
                                         otherAppsSize: zone.otherAppsSize, screen: screen)
             return Array(repeating: PlanApp(zone: zone.id, size: size),

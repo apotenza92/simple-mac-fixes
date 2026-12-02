@@ -245,7 +245,8 @@ final class ZoneColumnsTests: XCTestCase {
     func testTheTemplatesAreTheRulesTheAppShapesUse() {
         XCTAssertEqual(ZoneWindowSize.extraSmall.rule, AppShape.chat.rule)
         XCTAssertEqual(ZoneWindowSize.medium.rule, AppShape.threePanes.rule)
-        XCTAssertEqual(ZoneWindowSize.extraLarge.rule, AppShape.browser.rule)
+        // A browser is Large (the owner found Ardia too big at Extra large).
+        XCTAssertEqual(ZoneWindowSize.large.rule, AppShape.browser.rule)
         // Small lies between extra small and medium, in every limit.
         let small = ZoneWindowSize.small.rule, xs = ZoneWindowSize.extraSmall.rule, medium = ZoneWindowSize.medium.rule
         XCTAssertTrue((xs.width...medium.width).contains(small.width))
@@ -274,7 +275,7 @@ final class ZoneColumnsTests: XCTestCase {
     func testAnOldShapeBecomesTheNearestSize() throws {
         let cases: [(String, ZoneWindowSize?)] = [
             ("chat", .extraSmall), ("threePanes", .medium), ("player", .medium),
-            ("document", .large), ("browser", .extraLarge), ("tallList", .tall), ("somethingNew", nil),
+            ("document", .medium), ("browser", .large), ("tallList", .tall), ("somethingNew", nil),
         ]
         for (shape, size) in cases {
             let json = #"{"bundleIdentifier":"com.example.app","role":"around","shape":"\#(shape)"}"#
@@ -310,8 +311,8 @@ final class ZoneColumnsTests: XCTestCase {
         defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: ArrangeSetup.defaultsKey)
         let setup = ArrangeSetup.load(from: defaults)
         XCTAssertEqual(setup.zone(id: "middle")?.apps, [
-            ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main, size: .large),
-            ZoneApp(bundleIdentifier: "com.example.newapp", size: .extraLarge),
+            ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main, size: .medium),
+            ZoneApp(bundleIdentifier: "com.example.newapp", size: .large),
         ])
     }
 
@@ -362,7 +363,8 @@ final class ZoneColumnsTests: XCTestCase {
                 // The places in order: top right, right, bottom right, bottom left.
                 let place: (CGRect) -> String = { frame in
                     let side = frame.midX > hull.midX ? "Right" : "Left"
-                    if abs(frame.midY - hull.midY) < hull.height / 4 { return side.lowercased() }
+                    // A corner window lies 70% over the main window, so its middle is a little above or below.
+                    if abs(frame.midY - hull.midY) < hull.height / 40 { return side.lowercased() }
                     return (frame.midY < hull.midY ? "top" : "bottom") + side
                 }
                 XCTAssertEqual(order.map { place(frames[$0]!) }, ["topRight", "right", "bottomRight", "bottomLeft"],
@@ -418,6 +420,25 @@ final class ZoneColumnsTests: XCTestCase {
                                 windows: S.windows(windows, in: S.large, depths: Array(windows.indices)))
         return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: S.large, gap: 8,
                                    setup: setup, front: front)
+    }
+
+    /// A window at a corner of the boats lies over a boat by the Overlap share of its width, in a
+    /// straight stack and in a diagonal one (the owner's report: the diagonal one showed less).
+    func testTheOverlapIsTheSameInAStraightAndADiagonalStack() {
+        // Three boats, then four windows round them: top right, right, bottom right, bottom left.
+        let windows = [S.t3, S.butter, S.word, S.unknown, S.unknown, S.unknown, S.unknown]
+        for stack in [BoatStack.straightDown, .diagonal] {
+            let all = frames(stackPlan(stack: stack, windows: windows))
+            let boats = (0...2).compactMap { all[$0] }
+            // The top right window against the highest boat, the bottom left one against the lowest:
+            // the same share across and down, so as much shows beside the boat as above or below it.
+            let highest = boats.min { $0.minY < $1.minY }!, lowest = boats.max { $0.maxY < $1.maxY }!
+            for (oar, boat) in [(3, highest), (6, lowest)] {
+                let frame = all[oar]!, over = boat.intersection(frame)
+                XCTAssertEqual(over.width / frame.width, WindowLayout.overlap, accuracy: 0.01, "\(stack) window \(oar) across")
+                XCTAssertEqual(over.height / frame.height, WindowLayout.overlap, accuracy: 0.01, "\(stack) window \(oar) down")
+            }
+        }
     }
 
     private func frames(_ plan: ArrangePlanner.Plan) -> [Int: CGRect] {

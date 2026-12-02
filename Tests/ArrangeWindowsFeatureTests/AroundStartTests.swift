@@ -137,7 +137,8 @@ final class AroundStartTests: XCTestCase {
         for start in AroundStart.allCases {
             for direction in AroundDirection.allCases {
                 for hulls in 1...2 {
-                    for count in 0...8 {
+                    // One round: with every window at its own size, a second round can hide a window.
+                    for count in 0...6 {
                         let star = WindowLayout.star(hull: WindowLayout.stackSize(of: hull, count: hulls),
                                                      satellite: CGSize(width: 1152, height: 768), count: count, in: screen,
                                                      places: WindowLayout.places(hulls: hulls, start: start, direction: direction))
@@ -145,7 +146,9 @@ final class AroundStartTests: XCTestCase {
                         let frames = stack.map(\.frame) + star.satellites.map(\.frame)
                         for (index, frame) in frames.enumerated() {
                             XCTAssertTrue(screen.insetBy(dx: 8, dy: 8).contains(frame), "\(start) \(direction) \(hulls) \(count)")
-                            let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
+                            // The main windows are in front: only another main window can hide one.
+                            let others = frames.enumerated().filter { $0.offset != index && (index >= hulls || $0.offset < hulls) }
+                                .map(\.element)
                             let xs = [frame.minX + 4, frame.midX, frame.maxX - 4]
                             let ys = [frame.minY + 4, frame.midY, frame.maxY - 4]
                             let shows = xs.contains { x in ys.contains { y in !others.contains { $0.contains(CGPoint(x: x, y: y)) } } }

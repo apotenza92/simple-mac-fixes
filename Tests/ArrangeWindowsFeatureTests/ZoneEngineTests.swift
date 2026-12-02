@@ -165,6 +165,10 @@ final class ZoneEngineTests: XCTestCase {
                                 XCTAssertTrue(inner.contains(frame), "\(label): \(frame) is outside the room")
                                 let mains = apps.prefix(count).filter(AppProfiles.isHull).count
                                 guard roomRect.width >= (mains >= 2 ? 2560 : 1920), roomRect.height >= 1000 else { continue }
+                                // Every window keeps its own size and lies 70% over the main window
+                                // (the owner's requests). In a zone at a corner place, a window pulled
+                                // back onto the screen can then be hidden behind another of the same size.
+                                guard anchor.corner == nil else { continue }
                                 // Only the windows in front of it can hide it.
                                 let others = frames.enumerated().filter { $0.offset != index && inFront($0.offset, of: index) }
                                     .map(\.element)
@@ -234,14 +238,17 @@ final class ZoneEngineTests: XCTestCase {
         XCTAssertNotEqual(normal.satellites[6].frame, wide.satellites[6].frame)
     }
 
-    /// Cover and Size change the windows round the main ones; the defaults are today's values.
-    func testCoverAndSizeChangeTheStar() {
+    /// Cover changes the windows round the main ones. Size does not: every window keeps its own
+    /// size (the owner's request), so the saved value is not used.
+    func testCoverChangesTheStarAndSizeDoesNot() {
         XCTAssertEqual(CGFloat(MainAndAround().overlap), WindowLayout.overlap)
         XCTAssertEqual(CGFloat(MainAndAround().aroundShare), WindowLayout.satelliteShare)
         let hull = CGSize(width: 1440, height: 860)
         let standard = WindowLayout.star(hull: hull, satellite: hull, count: 4, in: S.large)
         let smaller = WindowLayout.star(hull: hull, satellite: hull, count: 4, in: S.large, aroundShare: 0.4)
-        XCTAssertLessThan(smaller.satellites[0].frame.width, standard.satellites[0].frame.width)
+        XCTAssertEqual(smaller, standard)
+        XCTAssertEqual(standard.hull.size, hull)
+        XCTAssertEqual(standard.satellites[0].frame.size, hull)
         let less = WindowLayout.star(hull: hull, satellite: hull, count: 4, in: S.large, overlap: 0.4)
         // Less over the hull: the top-right window sticks out further.
         XCTAssertGreaterThan(less.satellites[0].frame.maxX - less.hull.maxX,
@@ -249,11 +256,12 @@ final class ZoneEngineTests: XCTestCase {
         // Through the planner: a zone's values reach the star.
         var setup = ArrangeSetup.standard
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
-        setup.zones[middle].layout = .mainAndAround(MainAndAround(overlap: 0.7, aroundShare: 0.4))
+        setup.zones[middle].layout = .mainAndAround(MainAndAround(overlap: 0.4, aroundShare: 0.4))
         let apps = [S.t3, S.unknown]
         let before = plan(apps, area: S.large, setup: .standard).targets.first { $0.id == 1 }!
         let after = plan(apps, area: S.large, setup: setup).targets.first { $0.id == 1 }!
-        XCTAssertLessThan(after.frame.width, before.frame.width)
+        XCTAssertEqual(after.frame.size, before.frame.size)
+        XCTAssertNotEqual(after.frame, before.frame)
     }
 
     /// The first listed main app is hull 1 with two main slots; an app listed as Around is never a

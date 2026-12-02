@@ -131,16 +131,18 @@ final class KeptSizeStoreTests: XCTestCase {
 
     // MARK: The planner
 
-    /// WhatsApp on the owner's laptop: asked 800 × 533, it keeps 800 × 600. After a learnt size, the
-    /// planner places it at the size it keeps, with no window number or session needed.
+    /// An app that keeps a size taller than asked (WhatsApp on the owner's laptop kept 800 × 600
+    /// for 800 × 533, when Extra small was that short). After a learnt size, the planner places
+    /// it at the size it keeps, with no window number or session needed.
     func testPlannerUsesTheSavedSizeAfterARestart() {
         let area = CGRect(x: 0, y: 33, width: 1512, height: 897)
         let zones = AppZones(setup: .standard)
-        let app = PlanApp(info: AppInfo(bundleIdentifier: whatsApp, category: nil, isBrowser: false),
+        let app = PlanApp(info: AppInfo(bundleIdentifier: whatsApp, category: "public.app-category.social-networking",
+                                        isBrowser: false),
                           zones: zones, screen: area.size)
         let frame = CGRect(x: 608, y: 321, width: 800, height: 600)
-        XCTAssertEqual(app.size.width, 800, accuracy: 1)
-        XCTAssertLessThan(app.size.height, kept.height)
+        XCTAssertEqual(app.size.width, 810, accuracy: 1)
+        let kept = CGSize(width: 800, height: app.size.height + 40)
 
         func targetHeight(_ store: KeptSizeStore) -> CGFloat? {
             let known = store.sizes()

@@ -8,6 +8,35 @@ public struct ZoneEditorModel: Equatable, Sendable {
     public private(set) var setup: ArrangeSetup
     /// The zone chosen in the overview. Always the id of a zone in the setup.
     public private(set) var selectedID: Zone.ID
+    /// The kind of display whose Boat and oars settings the edits change (the Zones window's
+    /// display menu): nil is "All displays", the zone's own settings. A kind's first edit starts
+    /// from the settings that it has now.
+    public var screenKind: ScreenKind?
+
+    /// The Boat and oars settings that the form shows for a zone: the chosen kind's, else the zone's.
+    public func shownValues(in id: Zone.ID) -> MainAndAround? {
+        setup.zone(id: id)?.values(on: screenKind)
+    }
+
+    /// Whether a kind of display has its own Boat and oars settings in a zone.
+    public func hasOwnValues(_ kind: ScreenKind, in id: Zone.ID) -> Bool {
+        setup.zone(id: id)?.screens[kind.rawValue] != nil
+    }
+
+    /// Takes a kind's own settings away, so it has the zone's again.
+    public mutating func useAllDisplaysValues(for kind: ScreenKind, in id: Zone.ID) {
+        edit(id) { $0.screens[kind.rawValue] = nil }
+    }
+
+    /// One change to the Boat and oars settings of a zone: the chosen kind's, else the zone's own.
+    private mutating func editValues(_ id: Zone.ID, _ change: (inout MainAndAround) -> Void) {
+        let kind = screenKind
+        edit(id) { zone in
+            guard var values = zone.values(on: kind) else { return }
+            change(&values)
+            if let kind { zone.screens[kind.rawValue] = values } else { zone.layout = .mainAndAround(values) }
+        }
+    }
 
     public init(setup: ArrangeSetup, selectedID: Zone.ID? = nil) {
         let setup = setup.normalized()
@@ -81,59 +110,44 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
 
-    /// How much of each around window lies over the main windows. Only in Main and around; the
-    /// value is held inside its range.
+    /// Overlap: how much of each around window lies over the main windows (the chosen kind of
+    /// display's, else the zone's). Only in Main and around: a Diagonal zone has its own
+    /// (`setDiagonalOverlap`). The value is held inside its range.
     public mutating func setCover(_ value: Double, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.overlap = value
-            zone.layout = .mainAndAround(values)
-        }
+        guard setup.zone(id: id)?.isMainAndAround == true else { return }
+        editValues(id) { $0.overlap = value }
+    }
+
+    /// Diagonal overlap: how much of each window of a Diagonal zone lies over the last one. Only
+    /// in a Diagonal zone, and not the Overlap of Boat and oars. Held inside its range.
+    public mutating func setDiagonalOverlap(_ value: Double, for id: Zone.ID) {
+        guard setup.zone(id: id)?.isMainAndAround == false else { return }
+        edit(id) { $0.overlap = value }
     }
 
     /// How large an around window can be, as a share of the main window. Only in Main and around.
     public mutating func setSize(_ value: Double, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.aroundShare = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.aroundShare = value }
     }
 
     /// How many main slots (middles) the zone has, side by side. Only in Main and around.
     public mutating func setMainSlots(_ value: Int, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.mainSlots = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.mainSlots = value }
     }
 
     /// The corner where the first around window goes. Only in Main and around.
     public mutating func setStart(_ value: AroundStart, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.start = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.start = value }
     }
 
     /// How the main windows stack: straight down or diagonal. Only in Main and around.
     public mutating func setStack(_ value: BoatStack, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.stack = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.stack = value }
     }
 
     /// Where the first main window of the stack goes: at the top or at the bottom. Only in Main and around.
     public mutating func setFirstBoat(_ value: FirstPlace, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.firstBoat = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.firstBoat = value }
     }
 
     /// Where the first window of a Diagonal zone goes: at the bottom or at the top.
@@ -143,11 +157,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The way the around windows follow the first one. Only in Main and around.
     public mutating func setDirection(_ value: AroundDirection, for id: Zone.ID) {
-        edit(id) { zone in
-            guard case .mainAndAround(var values) = zone.layout else { return }
-            values.direction = value
-            zone.layout = .mainAndAround(values)
-        }
+        editValues(id) { $0.direction = value }
     }
 
     // MARK: Listed apps
@@ -215,10 +225,23 @@ public struct ZoneEditorModel: Equatable, Sendable {
     public func shownSize(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> ZoneWindowSize {
         let zone = setup.zone(id: id)
         if let size = zone?.apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) })?.size { return size }
-        if let shape = AppProfiles.shape(for: info ?? Self.info(for: bundleIdentifier)) {
-            return ZoneWindowSize(nearest: shape)
-        }
-        return zone?.otherAppsSize ?? .medium
+        if let size = AppProfiles.usualSize(for: info ?? Self.info(for: bundleIdentifier)) { return size }
+        return zone?.otherAppsSize ?? .usual
+    }
+
+    /// The size for other apps, chosen in the Zones window: the size of every app with no shape
+    /// and no size of its own, in every zone.
+    public mutating func setOtherAppsSize(_ size: ZoneWindowSize) {
+        guard ZoneWindowSize.steps.contains(size), size != setup.sizeForOtherApps else { return }
+        setup.otherAppsSize = size
+        commit()
+    }
+
+    /// A choice in the size menu of one row while several rows are chosen: every chosen app of
+    /// the zone gets the size (`chooseAppSize` for each).
+    public mutating func chooseAppSize(_ size: ZoneWindowSize, for bundleIdentifiers: [String], in id: Zone.ID,
+                                       info: (String) -> AppInfo?) {
+        for identifier in bundleIdentifiers { chooseAppSize(size, for: identifier, in: id, info: info(identifier)) }
     }
 
     /// A choice in the size menu of an app's row. The size that the menu shows already

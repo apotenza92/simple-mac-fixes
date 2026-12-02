@@ -150,6 +150,29 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     }
 }
 
+/// A kind of display that a Boat and oars zone can have its own settings for (the owner's request
+/// of 2 December 2026: the screen menu of the Zones window looked like a setting for each display
+/// and was only the preview's shape). The kind comes from a screen's usable area, so a display
+/// needs no name and a new one of the same kind gets the same settings.
+public enum ScreenKind: String, Codable, CaseIterable, Sendable {
+    case laptop, large, veryWide
+
+    /// A usable area at least this many times as wide as high is very wide (21:9 and wider; a
+    /// 16:9 screen less its menu bar and Dock is about 1.9, a 21:9 one about 2.5).
+    public static let veryWideRatio: CGFloat = 2.1
+    /// A usable area at least this wide is a large screen (1920 × 1080 and larger, with room for
+    /// a Dock at the side); a narrower one is a laptop.
+    public static let largeWidth: CGFloat = 1800
+
+    public init(area: CGSize) {
+        if area.height > 0, area.width / area.height >= Self.veryWideRatio {
+            self = .veryWide
+        } else {
+            self = area.width >= Self.largeWidth ? .large : .laptop
+        }
+    }
+}
+
 /// How far apart the windows of a zone step.
 public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
     case close, normal, wide
@@ -191,19 +214,13 @@ public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
 }
 
 extension ZoneWindowSize {
-    /// The size for other apps that a place gives: the standard zones' own for the four corners
-    /// and the middle, medium for the edges. The Zones window does not show this value, so it
-    /// follows the place of a new zone and of a zone that moves.
-    public static func usual(at anchor: ZoneAnchor) -> ZoneWindowSize {
-        switch anchor {
-        case .topLeft: .large
-        case .topRight: .small
-        case .bottomLeft: .medium
-        case .bottomRight: .extraSmall
-        case .middle: .extraLarge
-        case .top, .bottom, .left, .right: .medium
-        }
-    }
+    /// The one size for every other app, in every zone: Medium (the owner's request: "just pick a
+    /// default"). It is the size of an app with no known shape and no size of its own. Each place
+    /// had its own before (Middle Extra large, Top left Large, Top right Small, Bottom right Extra
+    /// small), so the size menu of most apps in the Middle zone showed Extra large. The Zones
+    /// window does not show this value, so a saved zone gets it too (`ArrangeSetup.normalized`).
+    /// Small since 2 December 2026 (the owner's choice; Medium for a short time before).
+    public static let usual: ZoneWindowSize = .small
 }
 
 /// Whether an app's windows are main windows or go round them (Main and around only).
@@ -286,6 +303,24 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
     /// Diagonal only: whether the first window is the lowest or the highest (UI: Window sort
     /// order). Main and around has its own (`MainAndAround.firstBoat`).
     public var firstPlace: FirstPlace
+    /// Diagonal only: how much of each window lies over the last one, 0 to 1 (UI: Diagonal
+    /// overlap). Nil is the default (`WindowLayout.diagonalOverlap`). It is not the Overlap of
+    /// Boat and oars (`MainAndAround.overlap`).
+    public var overlap: Double?
+
+    /// The Diagonal overlap in use: the person's choice, else the default.
+    public var shownOverlap: Double { overlap ?? Double(WindowLayout.diagonalOverlap) }
+
+    /// Boat and oars only: the settings that a kind of display has for itself, by the kind's raw
+    /// value (`ScreenKind`). A kind with no entry has the zone's own (`layout`), "All displays".
+    public var screens: [String: MainAndAround] = [:]
+
+    /// The Boat and oars settings on a kind of display: its own, else the zone's. Nil for a zone
+    /// with another layout.
+    public func values(on kind: ScreenKind?) -> MainAndAround? {
+        guard case .mainAndAround(let values) = layout else { return nil }
+        return kind.flatMap { screens[$0.rawValue] } ?? values
+    }
 
     public init(id: String, name: String, anchor: ZoneAnchor, room: ZoneRoom = .wholeScreen,
                 layout: ZoneLayout, spacing: ZoneSpacing = .normal,
@@ -304,7 +339,24 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, anchor, room, layout, spacing, takes, otherAppsSize, apps, firstPlace
+        case id, name, anchor, room, layout, spacing, takes, otherAppsSize, apps, firstPlace, screens, overlap
+    }
+
+    /// The settings for kinds of display are saved only when there are some.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(name, forKey: .name)
+        try values.encode(anchor, forKey: .anchor)
+        try values.encode(room, forKey: .room)
+        try values.encode(layout, forKey: .layout)
+        try values.encode(spacing, forKey: .spacing)
+        try values.encode(takes, forKey: .takes)
+        try values.encode(otherAppsSize, forKey: .otherAppsSize)
+        try values.encode(apps, forKey: .apps)
+        try values.encode(firstPlace, forKey: .firstPlace)
+        if !screens.isEmpty { try values.encode(screens, forKey: .screens) }
+        try values.encodeIfPresent(overlap, forKey: .overlap)
     }
 
     /// A zone saved before the sort order has none: its first window is the lowest, as before.
@@ -320,6 +372,8 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
         otherAppsSize = try values.decode(ZoneWindowSize.self, forKey: .otherAppsSize)
         apps = try values.decode([ZoneApp].self, forKey: .apps)
         firstPlace = (try? values.decodeIfPresent(FirstPlace.self, forKey: .firstPlace)) ?? .bottom
+        screens = (try? values.decodeIfPresent([String: MainAndAround].self, forKey: .screens)) ?? [:]
+        overlap = try? values.decodeIfPresent(Double.self, forKey: .overlap)
     }
 
     var isMainAndAround: Bool {
@@ -335,11 +389,20 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
 
     public var version: Int
     public var zones: [Zone]
+    /// The size for other apps that the person chose in the Zones window (the owner's request of
+    /// 2 December 2026): the size of an app with no shape and no size of its own, in every zone.
+    /// Nil is the built-in one (`ZoneWindowSize.usual`), so a person who never chose gets a later
+    /// default. `normalized` gives it to every zone (`Zone.otherAppsSize`).
+    public var otherAppsSize: ZoneWindowSize?
 
-    public init(zones: [Zone], version: Int = ArrangeSetup.version) {
+    public init(zones: [Zone], version: Int = ArrangeSetup.version, otherAppsSize: ZoneWindowSize? = nil) {
         self.version = version
         self.zones = zones
+        self.otherAppsSize = otherAppsSize
     }
+
+    /// The size for other apps in use: the person's choice, else the built-in one.
+    public var sizeForOtherApps: ZoneWindowSize { otherAppsSize ?? .usual }
 
     /// A zone at each of the 9 places (the owner's request: zones are made only at a place, so
     /// every place has one). The corners and the middle are the five regions the app always had,
@@ -347,24 +410,24 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     /// moves one there, so they change nothing that the five regions did.
     public static let standard = ArrangeSetup(zones: [
         Zone(id: "topLeft", name: "Top left", anchor: .topLeft, layout: .cornerSteps,
-             takes: [.browsers], otherAppsSize: .large),
+             takes: [.browsers], otherAppsSize: .usual),
         Zone(id: "topRight", name: "Top right", anchor: .topRight, layout: .cornerSteps,
-             takes: [.reading], otherAppsSize: .small),
+             takes: [.reading], otherAppsSize: .usual),
         Zone(id: "bottomLeft", name: "Bottom left", anchor: .bottomLeft, layout: .cornerSteps,
-             takes: [.planning], otherAppsSize: .medium,
+             takes: [.planning], otherAppsSize: .usual,
              apps: ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"]
                  .map { ZoneApp(bundleIdentifier: $0) }),
         Zone(id: "bottomRight", name: "Bottom right", anchor: .bottomRight, layout: .cornerSteps,
-             takes: [.chat], otherAppsSize: .extraSmall,
+             takes: [.chat], otherAppsSize: .usual,
              apps: ["com.apple.MobileSMS", "com.facebook.archon", "com.facebook.messenger.desktop",
                     "net.whatsapp.WhatsApp", "org.whispersystems.signal-desktop"]
                  .map { ZoneApp(bundleIdentifier: $0) }),
-        Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual(at: .top)),
-        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual(at: .left)),
-        Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual(at: .right)),
-        Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual(at: .bottom)),
+        Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual),
+        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual),
+        Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual),
+        Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual),
         Zone(id: "middle", name: "Middle", anchor: .middle, layout: .mainAndAround(MainAndAround()),
-             takes: [.work, .other], otherAppsSize: .extraLarge,
+             takes: [.work, .other], otherAppsSize: .usual,
              apps: [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main)]),
     ])
 
@@ -394,11 +457,17 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     ///   diagonal); at any other place it is the plain diagonal, so Steps into the corner there
     ///   becomes `.diagonal`. Diamond is no longer offered: a saved Diamond becomes
     ///   `.cornerSteps` at a corner and `.diagonal` elsewhere;
-    /// - the Main and around values are inside their ranges.
+    /// - the Main and around values are inside their ranges;
+    /// - every zone has the one size for other apps: the person's choice (`otherAppsSize`, one of
+    ///   the five steps; the built-in size is saved as no choice), else `ZoneWindowSize.usual`.
     public func normalized() -> ArrangeSetup {
         var result = self
         result.version = Self.version
         if result.zones.isEmpty { return Self.standard }
+        if let chosen = result.otherAppsSize, chosen == .usual || !ZoneWindowSize.steps.contains(chosen) {
+            result.otherAppsSize = nil
+        }
+        let size = result.sizeForOtherApps
 
         var seenIDs = Set<String>()
         result.zones = result.zones.filter { seenIDs.insert($0.id).inserted }
@@ -408,6 +477,27 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         var seenApps = Set<String>()
         for index in result.zones.indices {
             result.zones[index].takes = result.zones[index].takes.filter { seenKinds.insert($0).inserted }
+            result.zones[index].otherAppsSize = size
+            // A Diagonal zone's own overlap stays in its range; the default is saved as no choice.
+            if let overlap = result.zones[index].overlap {
+                let usual = Double(WindowLayout.diagonalOverlap)
+                let fit = overlap.isFinite ? min(max(overlap, 0), 1) : usual
+                let isOwn = !result.zones[index].isMainAndAround && abs(fit - usual) > 0.0001
+                result.zones[index].overlap = isOwn ? fit : nil
+            }
+            // A kind of display keeps its own Boat and oars settings only while they are not the
+            // zone's own, and only in a Boat and oars zone.
+            if case .mainAndAround(let own) = result.zones[index].layout {
+                var kept: [String: MainAndAround] = [:]
+                for kind in ScreenKind.allCases {
+                    if let values = result.zones[index].screens[kind.rawValue]?.clamped, values != own.clamped {
+                        kept[kind.rawValue] = values
+                    }
+                }
+                result.zones[index].screens = kept
+            } else {
+                result.zones[index].screens = [:]
+            }
             result.zones[index].apps = result.zones[index].apps.filter {
                 seenApps.insert($0.bundleIdentifier.lowercased()).inserted
             }
@@ -455,7 +545,7 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
             }
             ids.insert(id)
             return Zone(id: id, name: anchor.title, anchor: anchor,
-                        layout: anchor.corner == nil ? .diagonal : .cornerSteps, otherAppsSize: .usual(at: anchor))
+                        layout: anchor.corner == nil ? .diagonal : .cornerSteps, otherAppsSize: .usual)
         }
         merged.insert(contentsOf: missing, at: max(merged.count - 1, 0))
         return merged
@@ -516,11 +606,13 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         }
     }
 
-    /// Reset Settings: no saved setup and no old choices, so the next load is `.standard`, and
+    /// Reset Settings: no saved setup and no old choices, so the next load is `.standard`, no
+    /// record of the Dock apps listed before (`DockApps`), so the Dock's apps are listed again, and
     /// no sizes that apps kept (`KeptSizeStore`), so each app is asked for its own size again.
     public static func reset(in defaults: UserDefaults) {
         defaults.removeObject(forKey: defaultsKey)
         defaults.removeObject(forKey: LegacyRegion.defaultsKey)
+        defaults.removeObject(forKey: DockApps.seenKey)
         KeptSizeStore.clear(in: defaults)
     }
 

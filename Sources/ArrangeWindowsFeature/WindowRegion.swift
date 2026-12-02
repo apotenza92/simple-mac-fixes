@@ -28,25 +28,17 @@ public enum AppShape: String, CaseIterable, Sendable {
     /// How every app of this kind is sized on any screen (`SizeRule`).
     public var rule: SizeRule {
         switch self {
-        case .browser:
-            SizeRule(width: 0.68, height: 0.85, minWidth: 1250, maxWidth: 1800, minHeight: 760, maxHeight: 1400,
-                     ratios: 1.4...1.6)
-        case .threePanes:
-            SizeRule(width: 0.45, height: 0.6, minWidth: 960, maxWidth: 1500, minHeight: 600, maxHeight: 1000,
-                     ratios: 1.33...1.6)
-        case .chat:
-            SizeRule(width: 0.3, height: 0.45, minWidth: 660, maxWidth: 1000, minHeight: 500, maxHeight: 800,
-                     ratios: 1.2...1.5)
-        case .player:
-            SizeRule(width: 0.45, height: 0.58, minWidth: 980, maxWidth: 1500, minHeight: 600, maxHeight: 1000,
-                     ratios: 1.4...1.6)
+        // Four shapes are steps of the one scale of sizes (`ZoneWindowSize.rule`), so the size
+        // that the size menu shows for an app is the size that the app gets.
+        // A browser is Large: at Extra large the owner found Ardia too big (2 December 2026).
+        case .browser: ZoneWindowSize.large.rule
+        // Documents and code are Medium too (the owner's request of 2 December 2026: of his apps
+        // only Ardia, a browser, is Large). They had their own rule before, 56% × 72%, always 3:2.
+        case .threePanes, .player, .document: ZoneWindowSize.medium.rule
+        case .chat: ZoneWindowSize.extraSmall.rule
         case .tallList:
             SizeRule(width: 0.23, height: 0.75, minWidth: 480, maxWidth: 700, minHeight: 600, maxHeight: 1100,
                      ratios: 0.5...0.8)
-        case .document:
-            // A hull (T3 Code, Butter Paper) is always 3:2 (the user's request: taller than 16:9).
-            SizeRule(width: 0.56, height: 0.72, minWidth: 1200, maxWidth: 2200, minHeight: 800, maxHeight: 1460,
-                     ratios: 1.5...1.5)
         }
     }
 
@@ -55,27 +47,32 @@ public enum AppShape: String, CaseIterable, Sendable {
 }
 
 extension ZoneWindowSize {
-    /// The template for a size that the person chooses for one app (UI: Extra small to Extra
-    /// large). Each is a share of the screen between a least and a largest size, as the rules
-    /// of the app shapes are, so one choice scales on every screen. The five go up in step: on
-    /// any screen a larger choice is never smaller, across or down (`ZoneEditorModelTests`).
-    /// Extra small, medium and extra large are the chat, three-panes and browser rules; large is
-    /// the document rule's share of the screen with caps below extra large's; small is between
-    /// extra small and medium. No app's name is tied to any of them. Tall is not a step of the
-    /// five: it is the tall list's own rule, thin and tall, for Reminders and to-do apps.
+    /// The template for a size (UI: Extra small to Extra large): a share of the screen between
+    /// a least and a largest size, so one choice scales on every screen. The five are on one
+    /// line (the owner's request of 2 December 2026: "equidistance from each other", squarer when
+    /// small and wider when large; before, they came from separate app rules and the steps were
+    /// uneven). From Extra small to Extra large, in four equal steps:
+    /// - the width goes from 32% to 68% of the screen's width (9 points of share a step), at
+    ///   least 660 to 1260 points (150 a step) and at most 1000 to 1800 (200 a step);
+    /// - the height goes from 49% to 81.5% of the height of the owner's 2560 × 1440 screen
+    ///   (about 109 points a step there), which gives each size one shape, width to height:
+    ///   1.25, 1.38, 1.47, 1.54 and 1.6. Every screen uses those shapes.
+    /// On that screen: 819 × 655, 1050 × 763, 1280 × 872, 1510 × 980, 1741 × 1089. Medium stays
+    /// where the owner put it (50%), and the ends are close to the chat and browser rules that
+    /// Extra small and Extra large were. Tall is not a step of the five: it is the tall list's own
+    /// rule, thin and tall, for Reminders and to-do apps.
     public var rule: SizeRule {
-        switch self {
-        case .extraSmall: AppShape.chat.rule
-        case .small:
-            SizeRule(width: 0.38, height: 0.52, minWidth: 800, maxWidth: 1200, minHeight: 540, maxHeight: 900,
-                     ratios: 1.33...1.5)
-        case .medium: AppShape.threePanes.rule
-        case .large:
-            SizeRule(width: 0.56, height: 0.72, minWidth: 1200, maxWidth: 1700, minHeight: 760, maxHeight: 1200,
-                     ratios: 1.4...1.6)
-        case .extraLarge: AppShape.browser.rule
-        case .tall: AppShape.tallList.rule
-        }
+        guard let step = Self.steps.firstIndex(of: self) else { return AppShape.tallList.rule }
+        let t = CGFloat(step) / CGFloat(Self.steps.count - 1)
+        let width = 0.32 + (0.68 - 0.32) * t
+        let height = 0.49 + (0.815 - 0.49) * t
+        let reference = AppProfiles.referenceArea
+        let ratio = (width * reference.width) / (height * reference.height)
+        let minWidth = 660 + (1260 - 660) * t
+        let maxWidth = 1000 + (1800 - 1000) * t
+        return SizeRule(width: width, height: height, minWidth: minWidth, maxWidth: maxWidth,
+                        minHeight: (minWidth / ratio).rounded(), maxHeight: (maxWidth / ratio).rounded(),
+                        ratios: ratio...ratio)
     }
 
     /// The five sizes that go up in step, Extra small to Extra large (all but Tall).
@@ -86,9 +83,8 @@ extension ZoneWindowSize {
     public init(nearest shape: AppShape) {
         switch shape {
         case .chat: self = .extraSmall
-        case .threePanes, .player: self = .medium
-        case .document: self = .large
-        case .browser: self = .extraLarge
+        case .threePanes, .player, .document: self = .medium
+        case .browser: self = .large
         case .tallList: self = .tall
         }
     }
@@ -180,21 +176,38 @@ public enum AppProfiles {
         }
     }
 
+    /// The size that an app gets when the person chose none, as the size menu names it. Only
+    /// the sizes that the owner asked for (2 December 2026: "default small for any apps I haven't
+    /// specifically given a preference for"): the app's own (`knownSizes`), Large for a browser
+    /// (Ardia), and Tall for a tall list (Reminders, an earlier request). Nil for every other
+    /// app, also one with a shape (chat, three panes, player, document: Extra small and Medium
+    /// before): it takes the size for other apps, Small unless the person chose another.
+    public static func usualSize(for app: AppInfo) -> ZoneWindowSize? {
+        if let id = app.bundleIdentifier, let size = AppProfiles.match(id, in: knownSizes) { return size }
+        switch shape(for: app) {
+        case .browser: return .large
+        case .tallList: return .tall
+        default: return nil
+        }
+    }
+
+    /// Apps with a size that the owner chose: Mail Medium (Large for a short time before) and
+    /// Finder Small, also when the size for other apps is another. Finder's least width for its
+    /// toolbar still counts (`leastWidths`).
+    static let knownSizes: [String: ZoneWindowSize] = ["com.apple.finder": .small, "com.apple.mail": .medium]
+
     /// The usable part of the user's 2560 × 1440 screen.
     public static let referenceArea = CGSize(width: 2560, height: 1336)
     /// The usable part of a 13-inch MacBook Air.
     public static let compactArea = CGSize(width: 1470, height: 890)
 
     /// The rule for an app: the template the person chose for it (`ZoneWindowSize.rule`), else
-    /// its shape's, or one from its zone's size for other apps; its least width raised to what
+    /// its shape's, or the template of its zone's size for other apps; its least width raised to what
     /// shows its main panes (`compactWidths`, `leastWidths`).
     public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, size chosen: ZoneWindowSize? = nil) -> SizeRule {
-        var rule = chosen?.rule ?? shape(for: app)?.rule ?? {
-            let size = otherAppsSize.size
-            return SizeRule(width: size.width / referenceArea.width, height: size.height / referenceArea.height,
-                            minWidth: size.width * 0.65, maxWidth: size.width * 1.5,
-                            minHeight: size.height * 0.65, maxHeight: size.height * 1.5, ratios: 1.2...1.78)
-        }()
+        // An app with no shape gets the same template as an app with that size chosen, so
+        // "Medium" in the size menu is one size (it was a share of a fixed size before).
+        var rule = (chosen ?? usualSize(for: app) ?? otherAppsSize).rule
         if let id = app.bundleIdentifier {
             for list in [compactWidths, leastWidths] {
                 if let least = AppProfiles.match(id, in: list) {

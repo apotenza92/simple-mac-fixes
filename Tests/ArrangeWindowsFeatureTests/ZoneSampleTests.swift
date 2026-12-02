@@ -84,8 +84,8 @@ final class ZoneSampleTests: XCTestCase {
         let middle = try XCTUnwrap(ZoneSample.make(setup: .standard).blocks.first { $0.zone.id == "middle" })
         XCTAssertEqual(middle.windows.count, 4)
         let main = try XCTUnwrap(middle.windows.last)
-        // The main window is the largest of the zone and the others stick out round it.
-        for other in middle.windows.dropLast() { XCTAssertGreaterThan(main.width, other.width) }
+        // The main window is as large as any window of the zone, and the others stick out round it.
+        for other in middle.windows.dropLast() { XCTAssertGreaterThanOrEqual(main.width, other.width) }
     }
 
     func testSampleFollowsTheSetup() {
