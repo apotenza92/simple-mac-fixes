@@ -105,6 +105,35 @@ extension ZoneLayout {
     }
 }
 
+extension ScreenKind {
+    /// The name in the display menu of the Zones window, with the displays that the kind covers.
+    public var title: String {
+        switch self {
+        case .laptop: "Laptop (smaller than 1920 × 1080)"
+        case .large: "Large screen (1920 × 1080 or larger)"
+        case .veryWide: "Very wide screen (21:9 or wider)"
+        }
+    }
+
+    /// The short name, for a sentence.
+    public var shortTitle: String {
+        switch self {
+        case .laptop: "a laptop"
+        case .large: "a large screen"
+        case .veryWide: "a very wide screen"
+        }
+    }
+
+    /// The screen that the preview shows for the kind.
+    public var previewScreen: ZonePreviewScreen {
+        switch self {
+        case .laptop: .laptop
+        case .large: .largeScreen
+        case .veryWide: .veryWideScreen
+        }
+    }
+}
+
 /// The screens that the preview can show. The picture is drawn from the real planner, so each
 /// shows how the zones come out on a screen of that size.
 public enum ZonePreviewScreen: String, CaseIterable, Sendable {

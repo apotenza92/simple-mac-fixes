@@ -16,8 +16,12 @@ struct ZoneEditorView: View {
     @ObservedObject var features: FeatureController
     let defaults: UserDefaults
     @State private var model: ZoneEditorModel
-    @State private var screen: ZonePreviewScreen = .thisScreen
-    @State private var selectedApp: String?
+    /// The display menu: nil is "All displays". A kind of display shows in the preview, and the
+    /// Boats and Oars settings are then that kind's own (`ZoneEditorModel.screenKind`).
+    @State private var screenKind: ScreenKind?
+    /// The chosen rows of the apps lists. Several can be chosen (Command-click, Shift-click; the
+    /// owner's request): a size chosen on one of them goes to all, and − removes all.
+    @State private var selectedApps: Set<String> = []
     @State private var showsAddApp = false
     @State private var confirmsRestore = false
     @StateObject private var openWindows = OpenWindowsSource()
@@ -53,7 +57,11 @@ struct ZoneEditorView: View {
             if activeState == .key { openWindows.read() }
         }
         .alert("Restore the zones?", isPresented: $confirmsRestore) {
-            Button("Restore Defaults", role: .destructive) { edit { $0.restoreDefaults() } }
+            Button("Restore Defaults", role: .destructive) {
+                edit { $0.restoreDefaults() }
+                // The apps kept in the Dock are listed again, as on a new install.
+                features.syncDockApps(startingAgain: true)
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Put every zone back as it was when you installed the app?")
@@ -89,7 +97,7 @@ struct ZoneEditorView: View {
     private func edit(movedToOars: String? = nil, _ change: (inout ZoneEditorModel) -> Void) {
         var updated = model
         change(&updated)
-        updated.ensureBoats(installed: features.installedApps, except: movedToOars)
+        updated.ensureBoats(installed: Self.rowApps, except: movedToOars)
         guard updated != model else { return }
         model = updated
         if updated.setup != features.arrangeSetup { features.arrangeSetup = updated.setup }
@@ -109,9 +117,14 @@ struct ZoneEditorView: View {
         let apps = identifiers.filter { known.contains($0.lowercased()) }
         guard !apps.isEmpty else { return false }
         edit { model in for app in apps { model.moveApp(app, to: id) } }
-        selectedApp = nil
+        selectedApps = []
         return true
     }
+
+    /// The apps that get a row with no list naming them: none (the owner's request). A zone shows
+    /// only its listed apps, which start as the apps kept in the Dock (`DockApps`); every other
+    /// app still goes to its zone by itself, and + lists it. Before, every installed app had a row.
+    private static let rowApps: [InstalledApp] = []
 
     private func syncFromSettings() {
         let current = features.arrangeSetup
@@ -135,7 +148,7 @@ struct ZoneEditorView: View {
                 }
                 ZoneOverview(setup: model.setup, screen: previewScreen, selected: model.selectedID,
                              catchAll: model.catchAllID,
-                             apps: { model.overviewApps(in: $0, installed: features.installedApps) },
+                             apps: { model.overviewApps(in: $0, installed: Self.rowApps) },
                              appName: { [names = appNames] in AppDisplay.name(for: $0, installed: names).name },
                              choose: choosePage,
                              dropApps: dropApps,
@@ -147,11 +160,17 @@ struct ZoneEditorView: View {
                 HStack(spacing: 10) {
                     Text("Preview").font(.headline)
                     Spacer(minLength: 0)
-                    Picker("Screen", selection: $screen) {
-                        ForEach(ZonePreviewScreen.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Picker("Display", selection: Binding(get: { screenKind }, set: { kind in
+                        screenKind = kind
+                        model.screenKind = kind
+                    })) {
+                        Text("All displays").tag(ScreenKind?.none)
+                        Divider()
+                        ForEach(ScreenKind.allCases, id: \.self) { Text($0.title).tag(ScreenKind?.some($0)) }
                     }
                     .labelsHidden()
                     .fixedSize()
+                    .help("All displays: the settings of every display. A kind of display: the Boats and Oars settings of that kind only, and the preview shows such a display.")
                 }
                 LivePreview(setup: model.setup, screen: previewScreen, windows: openWindows.windows,
                             selected: model.selectedID, icon: { $0.map { AppDisplay.icon(for: $0) } })
@@ -163,7 +182,9 @@ struct ZoneEditorView: View {
         .padding(.vertical, 12)
     }
 
-    private var previewScreen: CGRect { screen.area(thisScreen: thisScreenSize) }
+    private var previewScreen: CGRect {
+        (screenKind?.previewScreen ?? .thisScreen).area(thisScreen: thisScreenSize)
+    }
 
     /// The settings in groups with headings, so it is clear what applies to what (the owner's
     /// layout): Zone (Name and Layout) across the top; for Boat and oars only, Boats (Number of boats, Boat layout as
@@ -211,10 +232,17 @@ struct ZoneEditorView: View {
                         .fixedSize()
                     }
                     .help("The first app in the list is in front, at the top or at the bottom. The others go behind it in the list's order.")
+                    FormRow("Diagonal overlap") {
+                        StepMenu(label: "Diagonal overlap", steps: .cover, value: zone.shownOverlap) { value in
+                            edit { $0.setDiagonalOverlap(value, for: zone.id) }
+                        }
+                    }
+                    .help("How much of each window lies over the window before it. At 95%, 5% of each window shows.")
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            if case .mainAndAround(let values) = zone.layout {
+            if let values = zone.values(on: screenKind) {
+                displayNote(for: zone)
                 HStack(alignment: .top, spacing: 16) {
                     FormGroup("Boats") {
                         FormRow("Number") {
@@ -278,18 +306,39 @@ struct ZoneEditorView: View {
                             }
                         }
                         .help("How much of each oar lies over the boat.")
-                        FormRow("Size") {
-                            StepMenu(label: "Size", steps: .aroundSize, value: values.aroundShare) { value in
-                                edit { $0.setSize(value, for: zone.id) }
-                            }
-                        }
-                        .help("The largest an oar can be, as a share of the boat.")
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// One line over the Boats and Oars groups that says which displays they are for.
+    @ViewBuilder
+    private func displayNote(for zone: Zone) -> some View {
+        if let kind = screenKind {
+            HStack(spacing: 8) {
+                if model.hasOwnValues(kind, in: zone.id) {
+                    Text("Boats and Oars here are for \(kind.shortTitle) only.")
+                    Button("Use the Settings of All Displays") {
+                        edit { $0.useAllDisplaysValues(for: kind, in: zone.id) }
+                    }
+                    .controlSize(.small)
+                } else {
+                    Text("Boats and Oars are the same on all displays. A change here is for \(kind.shortTitle) only.")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        } else {
+            let own = ScreenKind.allCases.filter { model.hasOwnValues($0, in: zone.id) }
+            if !own.isEmpty {
+                Text("Has its own Boats and Oars settings: " + own.map(\.shortTitle).joined(separator: ", ") + ".")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     // MARK: Apps and buttons
@@ -310,6 +359,15 @@ struct ZoneEditorView: View {
         HStack {
             Button("Restore Defaults…") { confirmsRestore = true }
             Spacer()
+            // The one size for other apps, in every zone (the owner's request).
+            Picker("Size of other apps:", selection: Binding(get: { model.setup.sizeForOtherApps },
+                                                             set: { size in edit { $0.setOtherAppsSize(size) } })) {
+                ForEach(ZoneWindowSize.steps, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("The window size of each app that has no size of its own, in every zone. An app's row shows the size that the app gets.")
+            .padding(.trailing, 12)
             Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
         }
         .padding(.horizontal, 16)
@@ -319,20 +377,18 @@ struct ZoneEditorView: View {
     private var appsTable: some View {
         let zone = zone
         let names = appNames
-        // The apps with a window open now come after the placed ones, in the preview's order.
-        let ranks = model.openRanks(in: zone.id, windows: openWindows.windows, screen: previewScreen)
         return VStack(spacing: 0) {
             if zone.layout.kind == .mainAndAround {
                 // Two lists, one above the other: the order in each is the priority (Main: the
                 // first is in front; Around: the first takes the first place round the main windows).
-                let columns = model.columns(in: zone.id, installed: features.installedApps, openRanks: ranks)
+                let columns = model.columns(in: zone.id, installed: Self.rowApps)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach([AppRole.main, AppRole.around], id: \.self) { role in
-                        roleColumn(role, rows: columns.rows(role), names: names, ranks: ranks)
+                        roleColumn(role, rows: columns.rows(role), names: names)
                     }
                 }
             } else {
-                plainList(names: names, ranks: ranks)
+                plainList(names: names)
             }
             HStack(spacing: 2) {
                 Button { showsAddApp = true } label: { Image(systemName: "plus") }
@@ -347,9 +403,9 @@ struct ZoneEditorView: View {
                         }
                     }
                 Button(action: sortSelectedApp) { Image(systemName: "minus") }
-                    .help("Let the chosen app sort itself")
-                    .accessibilityLabel("Let app sort itself")
-                    .disabled(selectedApp == nil || !zone.apps.contains { $0.bundleIdentifier == selectedApp })
+                    .help("Remove the chosen apps from this list. Each still goes to a zone by itself.")
+                    .accessibilityLabel("Remove app")
+                    .disabled(!zone.apps.contains { selectedApps.contains($0.bundleIdentifier) })
                 Spacer()
             }
             .buttonStyle(.borderless)
@@ -366,26 +422,29 @@ struct ZoneEditorView: View {
         return ZoneAppRow(identifier: identifier, name: display.name, isInstalled: display.isInstalled,
                           size: model.shownSize(of: identifier, in: zone.id, info: info),
                           // Another size lists an app that is not listed yet (the model does).
-                          setSize: { size in edit { $0.chooseAppSize(size, for: identifier, in: zone.id, info: info) } })
+                          // A size chosen on one of several chosen rows goes to all of them.
+                          setSize: { size in
+                              let apps = selectedApps.contains(identifier) && selectedApps.count > 1
+                                  ? zone.apps.map(\.bundleIdentifier).filter(selectedApps.contains) : [identifier]
+                              edit { $0.chooseAppSize(size, for: apps, in: zone.id) { names[$0.lowercased()]?.info } }
+                          })
             .tag(identifier)
     }
 
-    /// The one plain list of a zone with another layout: the listed apps in their order, then the
-    /// apps with a window open now (in the preview's order), then the others by recent use. A row
+    /// The one plain list of a zone with another layout: the listed apps in their order. A row
     /// drags as its app's identifier, so it can also drop on a zone in the list on the left.
-    private func plainList(names: [String: InstalledApp], ranks: [String: Int]) -> some View {
+    private func plainList(names: [String: InstalledApp]) -> some View {
         let zone = zone
-        let rows = model.appIdentifiers(in: zone.id, installed: features.installedApps, openRanks: ranks)
+        let rows = model.appIdentifiers(in: zone.id, installed: Self.rowApps)
         // A drag lists the app in this zone, at the place among the listed apps above the drop point.
         func drop(_ items: [String], before destination: Int) -> Bool {
             guard let identifier = items.first,
                   let source = rows.firstIndex(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame })
             else { return false }
-            edit { $0.moveAppRow(from: source, to: destination, in: zone.id, installed: features.installedApps,
-                                 openRanks: ranks) }
+            edit { $0.moveAppRow(from: source, to: destination, in: zone.id, installed: Self.rowApps) }
             return true
         }
-        return List(selection: $selectedApp) {
+        return List(selection: $selectedApps) {
             ForEach(Array(rows.enumerated()), id: \.element) { position, identifier in
                 DropRow(onDrop: { drop($0, before: position) }) {
                     appRow(identifier, names: names)
@@ -394,7 +453,7 @@ struct ZoneEditorView: View {
                 .tag(identifier)
             }
             if rows.isEmpty {
-                Text("No app goes here yet. Use + to add one.")
+                Text("No apps here yet. Use + to add one.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -408,14 +467,13 @@ struct ZoneEditorView: View {
 
     /// A column of a Main and around zone. A drag from either column drops here, before the row it
     /// is over, or at the end when it is over the empty part.
-    private func roleColumn(_ role: AppRole, rows: [String], names: [String: InstalledApp],
-                            ranks: [String: Int]) -> some View {
+    private func roleColumn(_ role: AppRole, rows: [String], names: [String: InstalledApp]) -> some View {
         let zone = zone
         func drop(_ items: [String], before destination: Int) -> Bool {
             guard let identifier = items.first else { return false }
             edit(movedToOars: role == .around ? identifier : nil) {
                 $0.moveAppToColumn(identifier, role: role, before: destination, in: zone.id,
-                                   installed: features.installedApps, openRanks: ranks)
+                                   installed: Self.rowApps)
             }
             return true
         }
@@ -423,7 +481,7 @@ struct ZoneEditorView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(role.title).font(.subheadline.weight(.semibold))
             }
-            List(selection: $selectedApp) {
+            List(selection: $selectedApps) {
                 ForEach(Array(rows.enumerated()), id: \.element) { position, identifier in
                     DropRow(onDrop: { drop($0, before: position) }) {
                         appRow(identifier, names: names)
@@ -447,9 +505,10 @@ struct ZoneEditorView: View {
     }
 
     private func sortSelectedApp() {
-        guard let id = selectedApp, zone.apps.contains(where: { $0.bundleIdentifier == id }) else { return }
-        selectedApp = nil
-        edit { $0.sortAutomatically(id) }
+        let chosen = zone.apps.map(\.bundleIdentifier).filter(selectedApps.contains)
+        guard !chosen.isEmpty else { return }
+        selectedApps = []
+        edit { model in for id in chosen { model.sortAutomatically(id) } }
     }
 
     /// The old Add App… panel: apps from anywhere on this Mac.

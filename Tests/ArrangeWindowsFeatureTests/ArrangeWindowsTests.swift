@@ -29,15 +29,9 @@ extension LegacyRegion {
         }
     }
 
-    var windowSize: CGSize {
-        switch self {
-        case .bottomRight: CGSize(width: 768, height: 576)
-        case .topRight: CGSize(width: 960, height: 680)
-        case .bottomLeft: CGSize(width: 1152, height: 768)
-        case .topLeft: CGSize(width: 1280, height: 800)
-        case .middle: CGSize(width: 1440, height: 860)
-        }
-    }
+    /// The size for other apps: Medium in every zone since the owner's request (each region had
+    /// its own before).
+    var windowSize: CGSize { CGSize(width: 960, height: 680) }
 }
 
 extension WindowLayout {
@@ -157,9 +151,10 @@ final class WindowLayoutTests: XCTestCase {
         // Smaller on a laptop, larger on a 6K screen.
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1470, height: 923)).width, onScreen.width)
         XCTAssertGreaterThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 3840, height: 2060)).width, onScreen.width)
-        // Reeder shows its sidebar (1200) on the user's screen, and its list and article on a laptop.
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1200)
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 960)
+        // Reeder is Small, like every app with no size of its own (the owner's request): its
+        // sidebar, which needs 1200, shows only at a larger size.
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1050)
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 810)
     }
 
     func testEveryWindowKeepsACornerOutsideTheOthersOfItsRegion() {
@@ -219,11 +214,15 @@ final class WindowLayoutTests: XCTestCase {
                 let inner = screen.insetBy(dx: WindowLayout.margin, dy: WindowLayout.margin)
                 for (index, frame) in frames.enumerated() {
                     XCTAssertTrue(inner.contains(frame), "\(screen.size) \(count): \(frame) is off the screen")
-                    // On a small screen windows stay usable and may hide one another. With the
-                    // defaults of 50% overlap and 75% size (the owner's choice), a 1920 screen keeps
-                    // every window in view up to 12 windows round the main window; at 13 the first
-                    // window of the second round can be hidden.
-                    guard screen.width >= 2560 || (screen.width >= 1920 && count <= 12) else { continue }
+                    // Every window keeps its own size (the owner's request), so a star that does
+                    // not fit slides its windows towards the main window. The main window is in
+                    // front and always shows. One round of windows round it (up to 6) all show,
+                    // on every screen, also when each is as large as the main window; in a second
+                    // round a window can hide one of the first.
+                    // (Not on a screen on its side, which has no room beside the main window.)
+                    // (Nor with a main window as tall as the room: T3 Code's least width makes
+                    // it that tall on a 1280 × 775 screen.)
+                    guard index > 0, count <= 6, screen.width > screen.height, hull.height < inner.height else { continue }
                     let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
                     let shows = handles(of: frame).contains { point in !others.contains { $0.contains(point) } }
                     XCTAssertTrue(shows, "\(screen.size) star window \(index) of \(count + 1) has no part to click")
@@ -245,7 +244,9 @@ final class WindowLayoutTests: XCTestCase {
                 let frames = stack.map(\.frame) + star.satellites.map(\.frame)
                 for (index, frame) in frames.enumerated() {
                     XCTAssertTrue(screen.insetBy(dx: 8, dy: 8).contains(frame), "\(hulls) \(count): \(frame)")
-                    let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
+                    // The main windows are in front: only another main window can hide one.
+                    let others = frames.enumerated().filter { $0.offset != index && (index >= hulls || $0.offset < hulls) }
+                        .map(\.element)
                     let shows = handles(of: frame).contains { point in !others.contains { $0.contains(point) } }
                     XCTAssertTrue(shows, "\(hulls) hulls, \(count) round: window \(index) has no part to click")
                 }
@@ -309,8 +310,9 @@ final class WindowLayoutTests: XCTestCase {
         // Sides stick out further than the corners.
         XCTAssertGreaterThan(s[1].maxX, s[0].maxX)
         XCTAssertLessThan(s[4].minX, s[5].minX)
-        // Windows round the hull are smaller than it.
-        XCTAssertLessThan(s[0].width, h.width)
+        // Every window keeps its own size.
+        XCTAssertEqual(s[0].size, hull)
+        XCTAssertEqual(h.size, hull)
         XCTAssertEqual(h.midX, area.midX, accuracy: 2)
     }
 
@@ -455,8 +457,6 @@ final class AppProfilesTests: XCTestCase {
         // Main panes show on a laptop: T3 Code's sidebar and chat, Mail's mailboxes.
         XCTAssertGreaterThanOrEqual(AppProfiles.size(for: app("com.t3tools.t3code"), in: .middle, screen: AppProfiles.compactArea).width, 1050)
         XCTAssertGreaterThanOrEqual(AppProfiles.size(for: app("com.apple.mail"), in: .bottomLeft, screen: AppProfiles.compactArea).width, 914)
-        // Every pane where there is room: Reeder's sidebar on the user's screen.
-        XCTAssertEqual(AppProfiles.size(for: app("app.reeder"), in: .topRight).width, 1200)
     }
 
     func testSizesKeepTheirShapes() {
@@ -471,10 +471,18 @@ final class AppProfilesTests: XCTestCase {
         }
     }
 
-    func testTeamsIsLargerThanAChatApp() {
+    func testAnAppWithNoChosenSizeIsSmall() {
         XCTAssertEqual(AppProfiles.shape(for: app("com.microsoft.teams2")), .threePanes)
-        XCTAssertGreaterThan(AppProfiles.size(for: app("com.microsoft.teams2"), in: .bottomRight).width,
-                             AppProfiles.size(for: app("com.apple.MobileSMS"), in: .bottomRight).width)
+        // Only the sizes that the owner asked for are an app's own; every other app, with a
+        // shape or not, takes the size for other apps.
+        for id in ["com.microsoft.teams2", "com.t3tools.t3code", "app.reeder", "com.apple.Notes", "com.example.plain"] {
+            XCTAssertNil(AppProfiles.usualSize(for: app(id)), id)
+        }
+        XCTAssertNil(AppProfiles.usualSize(for: app("com.apple.MobileSMS", category: "public.app-category.social-networking")))
+        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.mail")), .medium)
+        XCTAssertEqual(AppProfiles.usualSize(for: app("com.google.Chrome", browser: true)), .large)
+        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.reminders")), .tall)
+        XCTAssertEqual(AppProfiles.size(for: app("com.microsoft.teams2"), in: .bottomRight), CGSize(width: 1050, height: 763))
     }
 
     func testT3CodeIsTheRightHull() {
@@ -491,6 +499,10 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertNil(AppProfiles.leastSize(for: app("com.apple.mail")))
     }
 
+    func testFinderIsSmall() {
+        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.finder")), .small)
+    }
+
     func testFinderIsNeverTheHull() {
         XCTAssertTrue(AppProfiles.isNeverHull(app("com.apple.finder")))
         XCTAssertFalse(AppProfiles.isNeverHull(app("com.t3tools.t3code")))
@@ -501,14 +513,15 @@ final class AppProfilesTests: XCTestCase {
             let size = AppProfiles.size(for: app(id, category: category), in: region, screen: screen)
             return (size.width / size.height * 100).rounded() / 100
         }
-        XCTAssertEqual(ratio("net.whatsapp.WhatsApp", "public.app-category.social-networking", .bottomRight), 1.33)
-        XCTAssertEqual(ratio("com.apple.mail", nil, .bottomLeft), 1.44)
-        // A hull is 3:2, taller than the scale gives its width (the user's request).
-        XCTAssertEqual(ratio("com.t3tools.t3code", "public.app-category.developer-tools", .middle), 1.5)
+        XCTAssertEqual(ratio("net.whatsapp.WhatsApp", "public.app-category.social-networking", .bottomRight), 1.38)
+        XCTAssertEqual(ratio("com.apple.mail", nil, .bottomLeft), 1.47)
+        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft), 1.38)
+        // A large work app is Small too (it had its own 3:2 rule, then Medium, before).
+        XCTAssertEqual(ratio("com.t3tools.t3code", "public.app-category.developer-tools", .middle), 1.38)
         // A tall list keeps its tall shape.
         XCTAssertLessThan(ratio("com.apple.reminders", nil, .bottomLeft), 1)
-        // On a laptop an app keeps a shape inside its kind's shapes.
-        XCTAssertEqual(ratio("com.apple.mail", nil, .bottomLeft, screen: AppProfiles.compactArea), 1.6)
+        // On a laptop a size keeps its shape.
+        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft, screen: AppProfiles.compactArea), 1.38)
         XCTAssertEqual(WindowLayout.aspectRatio(forWidth: 500, screenWidth: 2560), 1)
         // A paper's shape between 4:3 and 3:2.
         XCTAssertEqual(WindowLayout.aspectRatio(forWidth: 1000, screenWidth: 2560), 2.0.squareRoot())
@@ -547,8 +560,8 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertEqual(AppProfiles.shape(for: app("com.apple.Music", category: "public.app-category.music")), .player)
         XCTAssertEqual(AppProfiles.shape(for: app("com.google.Chrome", browser: true)), .browser)
         XCTAssertNil(AppProfiles.shape(for: app("com.example.unknown")))
-        // An app with no shape takes its region's size.
+        // An app with no shape takes the size for other apps, Small in every zone.
         XCTAssertEqual(AppProfiles.size(for: app("com.example.unknown"), in: .bottomRight),
-                       CGSize(width: 768, height: 576))
+                       CGSize(width: 1050, height: 763))
     }
 }

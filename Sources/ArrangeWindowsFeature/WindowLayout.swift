@@ -53,7 +53,7 @@ public enum WindowLayout {
     /// `.mainAndAround` is not a pattern of places (see `star`); here it gives a diamond.
     public static func slots(count: Int, size: CGSize, anchor: ZoneAnchor, layout: ZoneLayout,
                              spacing: ZoneSpacing = .normal, in area: CGRect,
-                             gap: CGFloat = margin) -> [Slot] {
+                             gap: CGFloat = margin, overlap: CGFloat? = nil) -> [Slot] {
         guard count > 0 else { return [] }
         let inner = area.insetBy(dx: gap, dy: gap)
         // Steps into the corner keeps the windows tight in the screen's corner, at the user's
@@ -78,6 +78,13 @@ public enum WindowLayout {
         let spanDown = CGFloat(points.map(\.y).max() ?? 0)
         var step = spacing.step
         let minimumStep = spacing.minimumStep
+        // With a Diagonal overlap, each window lies that share over the last one, across and
+        // down, so the step is the rest of the largest window. With none, the spacing's fixed step.
+        if let overlap {
+            let shown = 1 - min(max(overlap, 0), 1)
+            step = CGSize(width: max(minimumStep.width, (size.width * shown).rounded()),
+                          height: max(minimumStep.height, (size.height * shown).rounded()))
+        }
         var width = min(size.width, inner.width)
         var height = min(size.height, inner.height)
         // Windows get no smaller than `smallestShare` of their size. On a small screen the

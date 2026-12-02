@@ -89,6 +89,40 @@ final class FeatureController: ObservableObject {
         defaults.object(forKey: Self.dockMagnificationKey) as? Double
     }
 
+    /// A size chosen for an app in the menu bar menu: saved for the app in the zone that it goes
+    /// to now, as a choice in its row of the Zones window does (`chooseAppSize`).
+    func chooseSize(_ size: ZoneWindowSize, forApp identifier: String, info: AppInfo) {
+        editZones { model in
+            model.chooseAppSize(size, for: identifier, in: AppZones.zone(for: info, in: model.setup), info: info)
+        }
+    }
+
+    /// A zone chosen for an app in the menu bar menu: the app is listed there (`moveApp`).
+    func moveApp(_ identifier: String, toZone zone: Zone.ID) {
+        editZones { $0.moveApp(identifier, to: zone) }
+    }
+
+    /// Boat or oar, chosen for an app in the menu bar menu, in the Boat and oars zone that it
+    /// goes to now: saved as a drag to that list of the Zones window is. The same as now changes
+    /// nothing, so an app is not listed for no reason.
+    func chooseRole(_ role: AppRole, forApp identifier: String, info: AppInfo) {
+        editZones(movedToOars: role == .around ? identifier : nil) { model in
+            let zone = AppZones.zone(for: info, in: model.setup)
+            guard model.setup.zone(id: zone)?.layout.kind == .mainAndAround,
+                  model.role(of: identifier, in: zone, info: info) != role else { return }
+            model.setRole(role, for: identifier, in: zone)
+        }
+    }
+
+    /// One change to the zones from outside the Zones window, saved when it changed something.
+    /// `movedToOars` is an app that the change just made an oar (`ensureBoats`).
+    private func editZones(movedToOars: String? = nil, _ change: (inout ZoneEditorModel) -> Void) {
+        var model = ZoneEditorModel(setup: arrangeSetup, selectedID: nil)
+        change(&model)
+        model.ensureBoats(installed: [], except: movedToOars)
+        if model.setup != arrangeSetup { arrangeSetup = model.setup }
+    }
+
     /// The zones that Arrange Windows puts the windows in: the standard zones until the person
     /// changes them. Read once and kept, since each arrange reads it; changes are saved.
     var arrangeSetup: ArrangeSetup {
@@ -111,13 +145,44 @@ final class FeatureController: ObservableObject {
     /// The apps on this Mac that have windows, for the lists in Settings.
     @Published private(set) var installedApps: [InstalledApp] = []
 
-    /// Reads the app folders again, off the main thread.
+    /// Reads the app folders again, off the main thread, and the apps kept in the Dock.
     func refreshInstalledApps() {
+        syncDockApps()
+        scanInstalledApps()
+    }
+
+    private func scanInstalledApps() {
         let listed = arrangeSetup.listedBundleIdentifiers
         DispatchQueue.global(qos: .userInitiated).async {
             let apps = InstalledApp.scan(including: listed)
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.installedApps = apps }
+            }
+        }
+    }
+
+    /// Lists the apps kept in the Dock in the zones (`ArrangeSetup.withDockApps`; the owner's
+    /// request): a new install lists only those, and an app added to the Dock later is listed
+    /// too. Nothing is removed. Runs at start, when Settings or the Zones window opens and when
+    /// the Dock's settings change. The Dock is read off the main thread. `startingAgain` forgets
+    /// which Dock apps were listed before (Restore Defaults).
+    func syncDockApps(startingAgain: Bool = false) {
+        if startingAgain { defaults.removeObject(forKey: DockApps.seenKey) }
+        DispatchQueue.global(qos: .utility).async {
+            let dock = DockApps.kept()
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    // A Dock that cannot be read changes nothing.
+                    guard let self, !dock.isEmpty else { return }
+                    let seen = self.defaults.stringArray(forKey: DockApps.seenKey).map(Set.init)
+                    let setup = self.arrangeSetup.withDockApps(dock, seen: seen)
+                    if setup != self.arrangeSetup {
+                        self.arrangeSetup = setup
+                        // The names and icons of the new rows, for an app outside the app folders.
+                        self.scanInstalledApps()
+                    }
+                    self.defaults.set(DockApps.seen(seen, adding: dock).sorted(), forKey: DockApps.seenKey)
+                }
             }
         }
     }
@@ -155,6 +220,7 @@ final class FeatureController: ObservableObject {
         defaults.removeObject(forKey: Self.dockMagnificationKey)
         ArrangeSetup.reset(in: defaults)
         cachedArrangeSetup = nil
+        syncDockApps()
         for feature in Feature.allCases { defaults.set(feature.enabledByDefault, forKey: feature.defaultsKey) }
         NSWorkspace.shared.runningApplications.forEach(quitIfReplaced)
         apply()
@@ -176,6 +242,12 @@ final class FeatureController: ObservableObject {
         // The old apps would double up on every fix, including at login if they
         // launch after this one. Launch notifications skip menu-bar-only apps,
         // so watch the running list itself.
+        // An app added to the Dock is listed in its zone.
+        workspaceObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.dock.prefchanged"), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncDockApps() }
+            })
+        syncDockApps()
         NSWorkspace.shared.runningApplications.forEach(quitIfReplaced)
         runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, change in
             let launched = change.newValue ?? []
@@ -192,6 +264,7 @@ final class FeatureController: ObservableObject {
     func stop() {
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            DistributedNotificationCenter.default().removeObserver(observer)
         }
         workspaceObservers.removeAll()
         runningAppsObservation = nil

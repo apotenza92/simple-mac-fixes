@@ -261,11 +261,11 @@ final class LiveSampleTests: XCTestCase {
         XCTAssertLessThan(distance(more[1]!), distance(less[1]!))
     }
 
-    func testSizeChangesThePicture() throws {
+    /// Every window keeps its own size (the owner's request), so a saved Size changes nothing.
+    func testASavedSizeChangesNothing() throws {
         let small = try aroundFrames(setup(size: 0.4)), large = try aroundFrames(setup(size: 0.8))
         XCTAssertEqual(small.count, LiveSample.aroundPlaces)
-        XCTAssertNotEqual(small, large)
-        XCTAssertLessThan(small[1]!.width, large[1]!.width)
+        XCTAssertEqual(small, large)
     }
 
     func testTheSampleFollowsTheSetupBeingEdited() throws {

@@ -89,7 +89,7 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
         guard UpdateTestSession.current == nil else { return }
         // Accessibility changes reach every feature through the model's permission refresh.
         model.onAccessibilityChange = { [weak features] in features?.apply() }
-        menuBar = MenuBarController(icon: menuBarIcon,
+        menuBar = MenuBarController(icon: menuBarIcon, features: features,
                                     openSettings: { [weak settings] in settings?.show() },
                                     arrangeWindows: { [weak self] in self?.arrangeWindows() },
                                     maximizeAllWindows: { [weak self] in self?.maximizeAllWindows() })

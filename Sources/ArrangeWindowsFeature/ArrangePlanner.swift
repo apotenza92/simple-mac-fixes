@@ -173,7 +173,8 @@ public enum ArrangePlanner {
             let group = byZone[index]
             guard !group.isEmpty else { continue }
             let room = zone.room.rect(in: area)
-            if case .mainAndAround(let values) = zone.layout {
+            // A kind of display can have its own Boat and oars settings (`Zone.screens`).
+            if let values = zone.values(on: ScreenKind(area: area.size)) {
                 let result = planMainAndAround(group, zone: index, anchor: zone.anchor, values: values,
                                                step: zone.spacing.step, room: room,
                                                wholeScreen: zone.room == .wholeScreen, gap: gap, screen: screen)
@@ -223,7 +224,7 @@ public enum ArrangePlanner {
             CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
         }
         let slots = WindowLayout.slots(count: entries.count, size: largest, anchor: zone.anchor, layout: zone.layout,
-                                       spacing: zone.spacing, in: room, gap: gap)
+                                       spacing: zone.spacing, in: room, gap: gap, overlap: CGFloat(zone.shownOverlap))
         // The first app in the zone's list goes lowest, each next one a step up; or highest, each
         // next one a step down (Window sort order).
         let firstFirst = zone.firstPlace == .top
@@ -248,6 +249,21 @@ public enum ArrangePlanner {
         return (placed, raise)
     }
 
+    /// A window's own size inside its place, against the place's `corner` (in the middle of its
+    /// height with `centredDown`, for a side place). A size larger than the place keeps the place.
+    private static func ownSize(_ size: CGSize, in place: CGRect, at corner: WindowLayout.Corner,
+                                centredDown: Bool = false) -> CGRect {
+        let width = min(size.width, place.width), height = min(size.height, place.height)
+        let isLeft = corner == .topLeft || corner == .bottomLeft
+        let isTop = corner == .topLeft || corner == .topRight
+        guard width < place.width || height < place.height else { return place }
+        let x = isLeft ? place.minX : place.maxX - width
+        let y = centredDown ? place.midY - height / 2 : (isTop ? place.minY : place.maxY - height)
+        // On whole points, and never outside the place.
+        return CGRect(x: min(max(x.rounded(), place.minX), place.maxX - width),
+                      y: min(max(y.rounded(), place.minY), place.maxY - height), width: width, height: height)
+    }
+
     /// Main and around: the hulls (main windows) stacked in the centre and the other windows
     /// round them. The zone has one middle for each main slot (`MainAndAround.mainSlots`), side by
     /// side, each with its own star.
@@ -257,9 +273,13 @@ public enum ArrangePlanner {
         -> (placed: [Placed], raise: [PlanEntry]) {
         let room = zoneRoom
         let overlap = CGFloat(values.overlap)
-        let aroundShare = CGFloat(values.aroundShare)
-        let sizes = entries.map(\.size)
+        // Every window keeps its own size, so the saved Size (`MainAndAround.aroundShare`) is not used.
+        let aroundShare: CGFloat = 1
         let inner = room.insetBy(dx: gap, dy: gap)
+        // Each window's own size; one larger than the room gets the room's size.
+        // (A point less than the room, since places are put on whole points.)
+        let most = CGSize(width: inner.width.rounded(.down) - 1, height: inner.height.rounded(.down) - 1)
+        let sizes = entries.map { CGSize(width: min($0.size.width, most.width), height: min($0.size.height, most.height)) }
         var targets: [Placed] = []
         var raise: [PlanEntry] = []
         // Each main slot is a middle with its own star (the user's idea for an ultrawide, now a
@@ -345,7 +365,8 @@ public enum ArrangePlanner {
                                                                                  stack: values.stack),
                                          satellite: satellite, count: others.count, in: middleArea,
                                          gap: gap, places: cycle, screen: screen, overlap: overlap,
-                                         aroundShare: aroundShare, step: step)
+                                         aroundShare: aroundShare, step: step,
+                                         stackInset: values.stack == .diagonal ? CGFloat(max(0, hulls.count - 1)) * step.width : 0)
             star = wholeScreen && used == 1
                 ? placed(star, at: anchor, in: middleArea, gap: gap)
                 : moved(star, towards: anchor, in: middleArea.insetBy(dx: gap, dy: gap))
@@ -384,7 +405,8 @@ public enum ArrangePlanner {
                 let isFront = position == backFirst.count - 1
                 let corner: WindowLayout.Corner = isFront || values.firstBoat == .bottom
                     ? .topLeft : (values.stack == .diagonal ? .bottomRight : .bottomLeft)
-                targets.append(Placed(id: entries[index].id, frame: stack[slot].frame, corner: corner, zone: zone,
+                targets.append(Placed(id: entries[index].id, frame: ownSize(sizes[index], in: stack[slot].frame, at: .topLeft),
+                                      corner: corner, zone: zone,
                                       role: .main, order: backFirst.count - 1 - position, middle: middle))
             }
             // Every app, Finder too, fills the places in their order (the user's choice).
@@ -398,14 +420,19 @@ public enum ArrangePlanner {
             for (offset, position) in rest.enumerated() { slotFor[position] = order[offset] }
             for (position, index) in others.enumerated() {
                 guard let slotIndex = slotFor[position] else { continue }
-                let slot = star.satellites[slotIndex]
+                let place = star.satellites[slotIndex]
+                let isSide = star.places.indices.contains(slotIndex) && [.left, .right].contains(star.places[slotIndex])
+                // The place has the size of the largest window round the hull; a smaller window
+                // keeps its own size, against the place's outer edge.
+                let slot = WindowLayout.Slot(frame: ownSize(sizes[index], in: place.frame, at: place.freeCorner,
+                                                            centredDown: isSide),
+                                             freeCorner: place.freeCorner)
                 // The middles share the other windows in turn, hull 1's first (`middleOrder`).
                 let turn = middleOrder.firstIndex(of: middle) ?? 0
                 let number = alternates ? slotIndex * used + turn : slotIndex
                 targets.append(Placed(id: entries[index].id,
                                       frame: grown(slot, to: [entries[index].app.least, entries[index].keptSize],
-                                                   side: star.places.indices.contains(slotIndex)
-                                                       && [.left, .right].contains(star.places[slotIndex]),
+                                                   side: isSide,
                                                    in: inner),
                                       corner: slot.freeCorner, zone: zone, role: .around, order: number, middle: middle,
                                       oar: (boat: 0, index: slotIndex + 1)))
