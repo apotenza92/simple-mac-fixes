@@ -3,21 +3,21 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.3.1</title>
-      <sparkle:version>300190000</sparkle:version>
-      <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
+      <title>v0.3.2</title>
+      <sparkle:version>300290000</sparkle:version>
+      <sparkle:shortVersionString>0.3.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- New: you can now change the zones that Arrange Windows uses. On the Windows tab in Settings, choose Edit Zones…. The Zones window shows every zone at its place on the screen: the four corners, the four edges and the middle. Click a zone to change it, and drag an app onto a zone to move the app there.
-- The large preview in the Zones window shows your own open windows, at their real sizes, as the next arrange will put them. Every change shows at once.
-- Each zone has one of two layouts. Diagonal puts the windows in steps, across the corner or out of it, with the first window at the top or at the bottom. Boat + oars puts your main windows (boats) in the middle and the other windows (oars) round them. Choose how many boats sit side by side, how the boats stack, and where the oars start, which way they go round, how much they cover the boats and how large they are.
-- Each app has its own row in its zone, with a size: Extra small, Small, Medium, Large, Extra large or Tall. Drag the rows to set the order of the windows. Choose which zone takes every other app.
-- The window that you are using comes first in its zone, and its zone comes in front of the others.
-- Arrange Windows now remembers the smallest size that each app keeps, also after a restart, so those windows stay in their places.
-- Fit the Dock to the screen now uses every Dock size from 16 to 128 points, and has a Magnification choice: how much the icon under the pointer grows. It starts at twice the Dock's size.
-- A maximized window now leaves a small gap of 8 points at each edge, the same as the system's own fill, if you have not chosen a gap before. You can change it on the Windows tab.
-- Arrange Windows no longer has Copy Link on the Windows tab. Your earlier choices of where to put an app are moved to the new zones. Reset Settings puts the zones back as they were on a new install.
+      <description sparkle:format="plain-text">- New: the menu bar menu now lists your open apps. For each app you can choose its size and its zone there, and in a Boat + oars zone whether it is a boat or an oar. The choice applies at the next arrange.
+- New: a Boat + oars zone can have its own settings for each kind of display. The menu over the preview in the Zones window starts with All displays, then Laptop, Large screen and Very wide screen, each with the displays that it covers.
+- New: a Diagonal zone has a Diagonal overlap setting: how much of each window lies over the window before it. It starts at 95%.
+- New: the Zones window has a Size of other apps menu, for every app that has no size of its own. It starts at Small.
+- The zones now list the apps that you keep in the Dock. Use + and − to add or remove an app.
+- The five sizes are now in equal steps, from Extra small to Extra large. An app with no chosen size is Small. Finder is Small, Mail is Medium and a browser is Large.
+- In a Boat + oars zone, every window now keeps its own size, so two apps with the same size are the same size on screen. The Size setting for oars is removed.
+- Oars now lie 70% over the boat when you have not chosen an Overlap, and the overlap is the same with a straight and a diagonal boat stack.
+- In the Zones window you can choose several app rows at once and give all of them one size, or remove all of them.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.1/Simple-Mac-Fixes-v0.3.1-macos-x64.zip" length="4603518" type="application/octet-stream" sparkle:edSignature="Ujbk6NalmaoBLmH80/HEzivjSOhVDC+bT+yzTAs4SRbWx+LU/eb8z49AB94B2U+SWlnlicZf58/aYelkjasEAQ==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.2/Simple-Mac-Fixes-v0.3.2-macos-x64.zip" length="4663171" type="application/octet-stream" sparkle:edSignature="kvRTvngy22mISsWH8OfQC4aL9aY5yZIUiXs8SdralMS4fWbYCi/wur3gDgzZvDqx8FqLRKgEWJfu0Yyregn6Dg==" />
     </item>
   </channel>
 </rss>
