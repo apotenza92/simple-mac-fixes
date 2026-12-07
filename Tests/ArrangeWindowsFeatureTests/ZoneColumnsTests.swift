@@ -275,12 +275,14 @@ final class ZoneColumnsTests: XCTestCase {
     func testAnOldShapeBecomesTheNearestSize() throws {
         let cases: [(String, ZoneWindowSize?)] = [
             ("chat", .extraSmall), ("threePanes", .medium), ("player", .medium),
-            ("document", .medium), ("browser", .large), ("tallList", .tall), ("somethingNew", nil),
+            ("document", .medium), ("browser", .large), ("tallList", .small), ("somethingNew", nil),
         ]
         for (shape, size) in cases {
             let json = #"{"bundleIdentifier":"com.example.app","role":"around","shape":"\#(shape)"}"#
             let app = try JSONDecoder().decode(ZoneApp.self, from: Data(json.utf8))
-            XCTAssertEqual(app, ZoneApp(bundleIdentifier: "com.example.app", role: .around, size: size), shape)
+            // A tall list is Small with the width and the height swapped.
+            XCTAssertEqual(app, ZoneApp(bundleIdentifier: "com.example.app", role: .around, size: size,
+                                        flipped: shape == "tallList" ? true : nil), shape)
         }
         // No shape and no size: nothing chosen. A size wins over a shape.
         XCTAssertEqual(try JSONDecoder().decode(ZoneApp.self, from: Data(#"{"bundleIdentifier":"a"}"#.utf8)),
@@ -333,6 +335,24 @@ final class ZoneColumnsTests: XCTestCase {
 
     private func entry(_ info: AppInfo, _ role: AppRole) -> ZoneApp {
         ZoneApp(bundleIdentifier: info.bundleIdentifier!, role: role)
+    }
+
+    /// Oars go round the whole stack of boats, not the front boat alone (the owner's request of
+    /// 6 December 2026): the oar at the top right is as far right as the one at the bottom right,
+    /// and the oar at the bottom left as far left as the one at the top left, so each lies over
+    /// the stack by the same share.
+    func testOarsGoRoundTheWholeStack() {
+        let e = S.app("com.example.e"), f = S.app("com.example.f")
+        let area = CGRect(x: 0, y: 0, width: 6000, height: 4000)
+        let frames = plan([entry(S.t3, .main), entry(S.butter, .main)] + [a, b, c, d, e, f].map { entry($0, .around) },
+                          windows: [S.t3, S.butter, a, b, c, d, e, f], area: area)
+        let stack = frames[0]!.union(frames[1]!)
+        XCTAssertNotEqual(frames[0]!.minX, frames[1]!.minX, "the boats step across")
+        // Clockwise from the top right: a top right, b right, c bottom right, d bottom left, e left, f top left.
+        XCTAssertEqual(frames[2]!.maxX, frames[4]!.maxX, accuracy: 1)
+        XCTAssertEqual(frames[5]!.minX, frames[7]!.minX, accuracy: 1)
+        XCTAssertGreaterThan(frames[2]!.maxX, stack.maxX)
+        XCTAssertLessThan(frames[5]!.minX, stack.minX)
     }
 
     /// The first listed main app is the highest of the stack, in front; the next is a step below it
@@ -410,34 +430,92 @@ final class ZoneColumnsTests: XCTestCase {
     }
 
     /// The plan's frames and the window in front of each zone, with the Middle zone's values changed.
-    private func stackPlan(stack: BoatStack = .straightDown, firstBoat: FirstPlace = .top, front: Int? = nil,
+    private func stackPlan(firstBoat: FirstPlace = .top, front: Int? = nil,
+                           boatOverlap: Double = Double(WindowLayout.boatOverlap),
                            windows: [AppInfo] = [S.t3, S.butter, S.word]) -> ArrangePlanner.Plan {
         var setup = ArrangeSetup.standard
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].apps = [entry(S.t3, .main), entry(S.butter, .main), entry(S.word, .main)]
-        setup.zones[middle].layout = .mainAndAround(MainAndAround(stack: stack, firstBoat: firstBoat))
+        setup.zones[middle].layout = .mainAndAround(MainAndAround(firstBoat: firstBoat, boatOverlap: boatOverlap))
         let scenario = Scenario(name: "stack", area: S.large, gap: 8,
                                 windows: S.windows(windows, in: S.large, depths: Array(windows.indices)))
         return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: S.large, gap: 8,
                                    setup: setup, front: front)
     }
 
-    /// A window at a corner of the boats lies over a boat by the Overlap share of its width, in a
-    /// straight stack and in a diagonal one (the owner's report: the diagonal one showed less).
-    func testTheOverlapIsTheSameInAStraightAndADiagonalStack() {
+    /// Boat or oar for other apps (`ArrangeSetup.otherAppsRole`): it decides for an app that no
+    /// zone lists, in the planner and in the menus alike; a listed app keeps its own role.
+    func testTheRoleForOtherApps() {
+        var setup = ArrangeSetup.standard
+        let middle = setup.zones.firstIndex { $0.id == "middle" }!
+        setup.zones[middle].apps = [entry(S.t3, .main)]
+        func role(_ info: AppInfo, _ setup: ArrangeSetup) -> (planned: Bool, shown: AppRole) {
+            let facts = PlanApp(info: info, zones: AppZones(setup: setup), screen: S.large.size)
+            let model = ZoneEditorModel(setup: setup, selectedID: nil)
+            return (facts.isHull, model.role(of: info.bundleIdentifier!, in: facts.zone, info: info))
+        }
+        // Automatic: an app of no large kind is an oar.
+        XCTAssertFalse(role(S.unknown, setup).planned)
+        XCTAssertEqual(role(S.unknown, setup).shown, .around)
+        setup.otherAppsRole = .main
+        XCTAssertTrue(role(S.unknown, setup).planned)
+        XCTAssertEqual(role(S.unknown, setup).shown, .main)
+        setup.otherAppsRole = .around
+        XCTAssertFalse(role(S.unknown, setup).planned)
+        XCTAssertTrue(PlanApp(info: S.unknown, zones: AppZones(setup: setup), screen: S.large.size).neverHull)
+        // A listed boat stays a boat.
+        XCTAssertTrue(role(S.t3, setup).planned)
+        XCTAssertEqual(role(S.t3, setup).shown, .main)
+        // Saved and read back.
+        let data = try! JSONEncoder().encode(setup)
+        XCTAssertEqual(try! JSONDecoder().decode(ArrangeSetup.self, from: data).otherAppsRole, .around)
+    }
+
+    /// The plan gives each zone's windows back to front as the arrange leaves them (the preview
+    /// draws them in this order): every window once, the oars behind the boats, and Boat 1 in front.
+    func testTheStacksGiveTheOrderAfterTheArrange() {
+        let windows = [S.t3, S.butter, S.word, S.unknown, S.unknown]
+        let plan = stackPlan(windows: windows)
+        let stack = plan.stacks.first { $0.zone == "middle" }!.ids
+        XCTAssertEqual(Set(stack), Set(plan.targets.filter { $0.zone == "middle" }.map(\.id)))
+        XCTAssertEqual(stack.count, Set(stack).count)
+        let role = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, $0) })
+        let firstBoat = stack.firstIndex { role[$0]?.role == .main }!
+        XCTAssertTrue(stack[..<firstBoat].allSatisfy { role[$0]?.role == .around })
+        XCTAssertTrue(stack[firstBoat...].allSatisfy { role[$0]?.role == .main })
+        XCTAssertEqual(role[stack.last!]?.order, 0, "Boat 1 is in front")
+    }
+
+    /// A window at a corner of the boats lies over the whole stack by the Overlap share, also at
+    /// the corners that the diagonal stack leaves empty (the owner's request of 6 December 2026:
+    /// the oars go round the whole stack, not round one boat).
+    func testTheOverlapIsTheSameAtEveryCornerOfTheStack() {
         // Three boats, then four windows round them: top right, right, bottom right, bottom left.
         let windows = [S.t3, S.butter, S.word, S.unknown, S.unknown, S.unknown, S.unknown]
-        for stack in [BoatStack.straightDown, .diagonal] {
-            let all = frames(stackPlan(stack: stack, windows: windows))
-            let boats = (0...2).compactMap { all[$0] }
-            // The top right window against the highest boat, the bottom left one against the lowest:
-            // the same share across and down, so as much shows beside the boat as above or below it.
-            let highest = boats.min { $0.minY < $1.minY }!, lowest = boats.max { $0.maxY < $1.maxY }!
-            for (oar, boat) in [(3, highest), (6, lowest)] {
-                let frame = all[oar]!, over = boat.intersection(frame)
-                XCTAssertEqual(over.width / frame.width, WindowLayout.overlap, accuracy: 0.01, "\(stack) window \(oar) across")
-                XCTAssertEqual(over.height / frame.height, WindowLayout.overlap, accuracy: 0.01, "\(stack) window \(oar) down")
-            }
+        let all = frames(stackPlan(windows: windows))
+        let stack = (0...2).compactMap { all[$0] }.reduce(CGRect.null) { $0.union($1) }
+        for oar in [3, 6] {
+            let frame = all[oar]!, over = stack.intersection(frame)
+            let each = WindowLayout.shareEachWay(hiding: WindowLayout.overlap)
+            XCTAssertEqual(over.width / frame.width, each, accuracy: 0.01, "window \(oar) across")
+            XCTAssertEqual(over.height / frame.height, each, accuracy: 0.01, "window \(oar) down")
+        }
+    }
+
+    /// Each boat lies Boat overlap over the boat before it: the rest of its height and of its
+    /// width shows (the owner's request). The default is 90%, as Diagonal overlap.
+    func testTheBoatOverlapSetsTheStep() {
+        XCTAssertEqual(WindowLayout.boatOverlap, 0.9)
+        XCTAssertEqual(MainAndAround().boatOverlap, 0.9, accuracy: 0.0001)
+        for overlap in [0.95, 0.9, 0.8, 0.7] {
+            let boats = frames(stackPlan(boatOverlap: overlap))
+            let first = boats[0]!, second = boats[1]!, third = boats[2]!
+            // Each boat hides the Overlap share of the area of the one behind it: the square root
+            // each way.
+            let each = overlap.squareRoot()
+            XCTAssertEqual(second.minY - first.minY, (first.height * (1 - each)).rounded(), accuracy: 1, "\(overlap) down")
+            XCTAssertEqual(third.minY - second.minY, second.minY - first.minY, accuracy: 1, "\(overlap) even")
+            XCTAssertEqual(second.minX - first.minX, (first.width * (1 - each)).rounded(), accuracy: 1, "\(overlap) across")
         }
     }
 
@@ -445,22 +523,20 @@ final class ZoneColumnsTests: XCTestCase {
         Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, $0.frame) })
     }
 
-    /// Straight down: the boats share their left edge, each next one a step lower. Diagonal: each
-    /// next one also a step to the right. At the bottom: the first is lowest, each next one higher.
-    /// The first boat is always in front (raised last).
-    func testTheStackChoices() {
-        let straight = frames(stackPlan())
-        XCTAssertEqual(straight[0]!.minX, straight[1]!.minX)
-        XCTAssertLessThan(straight[0]!.minY, straight[1]!.minY)
-        XCTAssertLessThan(straight[1]!.minY, straight[2]!.minY)
-        let diagonal = frames(stackPlan(stack: .diagonal))
-        XCTAssertLessThan(diagonal[0]!.minX, diagonal[1]!.minX)
-        XCTAssertLessThan(diagonal[1]!.minX, diagonal[2]!.minX)
-        XCTAssertLessThan(diagonal[0]!.minY, diagonal[1]!.minY)
+    /// Every stack is diagonal: each next boat a step down and to the right. First boat at the
+    /// top: the first is highest, each next one lower. At the bottom: the first is lowest, each
+    /// next one higher. The first boat is always in front (raised last).
+    func testTheFirstBoatChoices() {
+        let top = frames(stackPlan())
+        XCTAssertLessThan(top[0]!.minX, top[1]!.minX)
+        XCTAssertLessThan(top[1]!.minX, top[2]!.minX)
+        XCTAssertLessThan(top[0]!.minY, top[1]!.minY)
+        XCTAssertLessThan(top[1]!.minY, top[2]!.minY)
         let bottom = frames(stackPlan(firstBoat: .bottom))
         XCTAssertGreaterThan(bottom[0]!.minY, bottom[1]!.minY)
         XCTAssertGreaterThan(bottom[1]!.minY, bottom[2]!.minY)
-        for plan in [stackPlan(), stackPlan(stack: .diagonal), stackPlan(firstBoat: .bottom)] {
+        XCTAssertGreaterThan(bottom[0]!.minX, bottom[1]!.minX)
+        for plan in [stackPlan(), stackPlan(firstBoat: .bottom)] {
             let boat1 = plan.targets.first { $0.role == .main && $0.order == 0 }
             XCTAssertEqual(boat1?.id, 0, "T3 Code, first in the list, is Boat 1")
             if let group = plan.raiseGroups.first(where: { $0.zone == "middle" }) {
@@ -498,21 +574,17 @@ final class ZoneColumnsTests: XCTestCase {
         }
     }
 
-    /// The window in use takes the first place of its zone for that arrange only: Word, third in
-    /// the list, becomes Boat 1 at the top when it is in use. The setup does not change.
-    func testTheWindowInUseIsFirstForThatArrange() {
-        let plan = stackPlan(front: 2)
-        XCTAssertEqual(plan.targets.first { $0.role == .main && $0.order == 0 }?.id, 2)
-        let all = frames(plan)
-        XCTAssertLessThan(all[2]!.minY, all[0]!.minY)
-        XCTAssertLessThan(all[0]!.minY, all[1]!.minY, "the others keep the list's order behind it")
-        // With no window in use, the list's order again.
-        XCTAssertEqual(stackPlan().targets.first { $0.role == .main && $0.order == 0 }?.id, 0)
-        // An oar in use takes the first oar place.
-        let withOar = stackPlan(front: 3, windows: [S.t3, S.butter, S.word, S.finder])
-        let oar = withOar.targets.first { $0.id == 3 }
-        XCTAssertEqual(oar?.role, .around)
-        XCTAssertEqual(oar?.order, 0)
+    /// The window in use does not change any place: the list's order alone sets them (the owner's
+    /// request of 5 December 2026). Word, third in the list, stays the third boat when it is in
+    /// use, and an oar in use keeps its place.
+    func testTheWindowInUseKeepsItsPlace() {
+        let plain = stackPlan()
+        XCTAssertEqual(plain.targets.first { $0.role == .main && $0.order == 0 }?.id, 0)
+        for front in [0, 1, 2] {
+            XCTAssertEqual(frames(stackPlan(front: front)), frames(plain), "window \(front) in use")
+        }
+        let windows = [S.t3, S.butter, S.word, S.finder]
+        XCTAssertEqual(frames(stackPlan(front: 3, windows: windows)), frames(stackPlan(windows: windows)))
     }
 
     /// Apps that were never placed come after the placed ones: round the main windows they take the
@@ -527,5 +599,21 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertGreaterThan(frames[1]!.minY, frames[0]!.minY)
         // A is unplaced: not on the first place (the top right corner).
         XCTAssertFalse(frames[2]!.maxX > hull.maxX && frames[2]!.minY < hull.minY)
+    }
+
+    /// A boat stack that does not fit its room takes smaller steps and keeps the boats' size (the
+    /// owner's report: on a laptop the boats jumped). T3 Code at 788 high and a second boat at 80%
+    /// need 871 points; the laptop has 860.
+    func testABoatStackThatDoesNotFitTakesSmallerSteps() {
+        let inner = CGRect(x: 0, y: 41, width: 1496, height: 860)
+        let boat = CGSize(width: 1260, height: 788)
+        let step = WindowLayout.boatStep(for: boat, overlap: 0.8)
+        XCTAssertEqual(step.height, 83)
+        XCTAssertEqual(WindowLayout.fitting(step, boat: boat, count: 2, in: inner).height, 72)
+        // A stack that fits keeps its step.
+        XCTAssertEqual(WindowLayout.fitting(step, boat: boat, count: 2, in: inner.insetBy(dx: 0, dy: -100)).height, 83)
+        // Never less than a title bar's height, and never more than asked.
+        XCTAssertEqual(WindowLayout.fitting(step, boat: boat, count: 6, in: inner).height, WindowLayout.leastBoatStep)
+        XCTAssertEqual(WindowLayout.fitting(CGSize(width: 0, height: 10), boat: boat, count: 6, in: inner).height, 10)
     }
 }

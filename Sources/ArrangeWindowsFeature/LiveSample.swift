@@ -145,10 +145,11 @@ public struct LiveSample: Sendable, Equatable {
         for zone in setup.zones where shown == nil || zone.id == shown {
             let targets = plan.targets.filter { $0.zone == zone.id }
             guard !targets.isEmpty else { continue }
-            // Back to front: the first in the order is in front, a main window in front of the others.
-            let ordered = targets.sorted {
-                ($0.role == .main ? 1 : 0, -$0.order) < ($1.role == .main ? 1 : 0, -$1.order)
-            }
+            // Back to front, as the arrange leaves them (`Plan.stacks`, the owner's request: the
+            // windows layered as they will be).
+            let stack = plan.stacks.first { $0.zone == zone.id }?.ids ?? []
+            let depth = Dictionary(stack.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            let ordered = targets.sorted { (depth[$0.id] ?? -1, $0.id) < (depth[$1.id] ?? -1, $1.id) }
             blocks.append(Block(zone: zone, items: ordered.map { target in
                 let item = items[target.id]
                 return Item(frame: target.frame, bundleIdentifier: item.bundle, appName: item.name,
@@ -168,7 +169,7 @@ public struct LiveSample: Sendable, Equatable {
     /// as large as Size lets it be, and the Size choice shows. The other layouts: three windows, at the zone's size for other apps.
     static func placeholders(for zone: Zone, open: [PlanApp], screen: CGSize) -> [PlanApp] {
         // The settings of this kind of display (`Zone.screens`), as the planner takes them.
-        guard let values = zone.values(on: ScreenKind(area: screen)) else {
+        guard let values = zone.values(on: ScreenKind(size: screen, isBuiltIn: false)) else {
             let size = AppProfiles.size(for: AppInfo(bundleIdentifier: nil, category: nil, isBrowser: false),
                                         otherAppsSize: zone.otherAppsSize, screen: screen)
             return Array(repeating: PlanApp(zone: zone.id, size: size),

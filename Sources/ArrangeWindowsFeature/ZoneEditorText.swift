@@ -69,7 +69,6 @@ extension ZoneWindowSize {
         case .medium: "Medium"
         case .large: "Large"
         case .extraLarge: "Extra large"
-        case .tall: "Tall"
         }
     }
 }
@@ -109,18 +108,27 @@ extension ScreenKind {
     /// The name in the display menu of the Zones window, with the displays that the kind covers.
     public var title: String {
         switch self {
-        case .laptop: "Laptop (smaller than 1920 × 1080)"
-        case .large: "Large screen (1920 × 1080 or larger)"
-        case .veryWide: "Very wide screen (21:9 or wider)"
+        case .laptop: "Laptop screen"
+        case .large: "Screens < 21:9"
+        case .veryWide: "Screens ≥ 21:9"
         }
     }
 
     /// The short name, for a sentence.
     public var shortTitle: String {
         switch self {
-        case .laptop: "a laptop"
-        case .large: "a large screen"
-        case .veryWide: "a very wide screen"
+        case .laptop: "the laptop screen"
+        case .large: "screens narrower than 21:9"
+        case .veryWide: "screens of 21:9 or wider"
+        }
+    }
+
+    /// The sentence that says this kind has settings of its own.
+    public var hasOwnSettings: String {
+        switch self {
+        case .laptop: "The laptop screen has settings of its own."
+        case .large: "Screens narrower than 21:9 have settings of their own."
+        case .veryWide: "Screens of 21:9 or wider have settings of their own."
         }
     }
 
@@ -183,13 +191,12 @@ extension FirstPlace {
         case .bottom: "First at the bottom"
         }
     }
-}
 
-extension BoatStack {
-    public var title: String {
+    /// The name beside "First boat" or "First window" in the Zones tab.
+    public var shortTitle: String {
         switch self {
-        case .straightDown: "Straight"
-        case .diagonal: "Diagonal"
+        case .top: "At the top"
+        case .bottom: "At the bottom"
         }
     }
 }

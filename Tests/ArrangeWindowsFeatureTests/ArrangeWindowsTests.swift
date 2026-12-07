@@ -481,7 +481,8 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertNil(AppProfiles.usualSize(for: app("com.apple.MobileSMS", category: "public.app-category.social-networking")))
         XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.mail")), .medium)
         XCTAssertEqual(AppProfiles.usualSize(for: app("com.google.Chrome", browser: true)), .large)
-        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.reminders")), .tall)
+        XCTAssertNil(AppProfiles.usualSize(for: app("com.apple.reminders")))
+        XCTAssertTrue(AppProfiles.usualFlipped(for: app("com.apple.reminders")))
         XCTAssertEqual(AppProfiles.size(for: app("com.microsoft.teams2"), in: .bottomRight), CGSize(width: 1050, height: 763))
     }
 

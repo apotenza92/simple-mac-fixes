@@ -332,6 +332,65 @@ final class MaximizeStrategy: MaximizePerforming, @unchecked Sendable {
         return result
     }
 
+    /// The windows that this feature maximized, by app.
+    func maximizedWindowIdentifiers() -> [pid_t: Set<String>] {
+        var byApp: [pid_t: Set<String>] = [:]
+        for identifier in frameStore.managedWindowIdentifiers() {
+            if let pid = WindowFrameStore.pid(in: identifier) { byApp[pid, default: []].insert(identifier) }
+        }
+        return byApp
+    }
+
+    /// Fits a window that this feature maximized to its screen's usable area again, after the
+    /// Dock changed (the user's request: maximized windows follow the Dock's size, its edge and
+    /// auto-hide). Only a window still at the frame it was maximized to: one the person moved
+    /// or resized since stays. It moves at once, as the Dock already changed. The size from
+    /// before the maximize stays, so the green button and a drag still put it back.
+    @discardableResult
+    func refit(_ context: ClickedWindowContext) -> Bool {
+        guard context.canSetSize, !context.isFullScreen,
+              let currentFrame = context.windowFrame,
+              let storedState = frameStore.storedState(for: context.windowIdentifier),
+              let maximized = storedState.lastManagedMaximizeFrame,
+              Self.framesNearlyEqual(currentFrame, maximized) else {
+            return false
+        }
+        let screens = screenProvider()
+        guard let screen = ScreenHelpers.bestScreen(for: currentFrame, screens: screens) else { return false }
+        let targetFrame = Self.maximizedFrame(on: screen, in: screens, gap: gap())
+        guard !Self.framesNearlyEqual(currentFrame, targetFrame) else { return false }
+        // The size first: a position written while the window was too tall for the new room
+        // was moved by the system (to the top of the screen, measured with the Dock moved
+        // back to the bottom), so the window ended 8 points too high.
+        let applyResult = Self.applyManagedFrame(
+            destinationFrame: targetFrame,
+            pid: context.pid,
+            canSetPosition: context.canSetPosition,
+            adjustSizeFirst: true,
+            settleTimeout: frameSettleTimeout,
+            settlePollInterval: frameSettlePollInterval,
+            settleStablePollCount: frameSettleStablePollCount,
+            applyPosition: { AXHelpers.set(position: $0, on: context.windowElement) },
+            applySize: { AXHelpers.set(size: $0, on: context.windowElement) },
+            readFrame: { AXHelpers.cgRect(of: context.windowElement) }
+        )
+        guard applyResult.finalSizeError == .success else { return false }
+        var finalFrame = applyResult.postApplyFrame ?? targetFrame
+        if context.canSetPosition, finalFrame.origin != targetFrame.origin {
+            _ = AXHelpers.set(position: targetFrame.origin, on: context.windowElement)
+            finalFrame = AXHelpers.cgRect(of: context.windowElement) ?? targetFrame
+        }
+        frameStore.storeTransition(
+            originalFrame: storedState.restoreFrame,
+            maximizedFrame: finalFrame,
+            for: context.windowIdentifier
+        )
+        diagnostics.logMessage(
+            "Maximized window fitted to the Dock again: \(context.windowIdentifier) \(NSStringFromRect(currentFrame)) -> \(NSStringFromRect(targetFrame))"
+        )
+        return true
+    }
+
     var hasMaximizedWindows: Bool { !frameStore.isEmpty }
 
     func hasMaximizedWindow(pid: pid_t, at bounds: CGRect) -> Bool {

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -9,8 +10,8 @@ private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePo
 public final class WindowArranger: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SimpleMacFixes.ArrangeWindows", qos: .userInitiated)
 
-    /// The last app other than this one that came to the front. A link to this app can bring
-    /// this app forward before the arrange starts. The app in use is then this one.
+    /// The last app other than this one that came to the front. When this app is in front as
+    /// the arrange starts, the app in use is this one.
     private var lastOtherApp: NSRunningApplication?
     private var activationObserver: NSObjectProtocol?
 
@@ -75,28 +76,10 @@ public final class WindowArranger: @unchecked Sendable {
         guard AXIsProcessTrusted(), let main = NSScreen.screens.first else { return }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let zones = AppZones(setup: setup)
-        let browsers = Self.browsers()
-        let running = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != ownPID }
-            .map { ($0, AppInfo(bundleURL: $0.bundleURL, bundleIdentifier: $0.bundleIdentifier, browsers: browsers)) }
-        let screens = NSScreen.screens.map { screen -> (bounds: CGRect, area: CGRect, apps: [RunningApp]) in
-            // Screen coordinates with y down from the top of the main screen, as Accessibility uses.
-            let bounds = CGRect(x: screen.frame.minX, y: main.frame.maxY - screen.frame.maxY,
-                                width: screen.frame.width, height: screen.frame.height)
-            // The menu bar from AppKit; the Dock read from the Dock itself, so the person's own
-            // Dock settings (auto-hide, size, edge) count at once, on the screen that has it.
-            let area = DockSpace.usableArea(of: bounds, menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY)
-            let apps = running.map { app, info in
-                RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size),
-                           bundle: info.bundleIdentifier)
-            }
-            return (bounds, area, apps)
-        }
-        // Electron apps raise a window a little later than they are asked.
-        let electron = Set(NSWorkspace.shared.runningApplications.filter { app in
-            app.bundleURL.map { FileManager.default.fileExists(
-                atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
-        }.map(\.processIdentifier))
+        let screens = Self.screens(zones: zones, main: main)
+        let electron = Self.electronApps()
+        // A new arrange starts a new record of the windows that it placed (`followDock`).
+        Self.arranged.withLock { $0 = [:] }
         // Opened from a link, this app can be in front for a moment: the app in use is then the
         // last other app in front. Asked from Settings, Settings is the window in use.
         let front = fromThisApp ? NSRunningApplication.current
@@ -120,12 +103,86 @@ public final class WindowArranger: @unchecked Sendable {
             // The screens at the same time, each with its own layout and fix-ups.
             DispatchQueue.concurrentPerform(iterations: screens.count) { index in
                 let screen = screens[index]
-                Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, gap: gap, screenBounds: screen.bounds,
+                Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, kind: screen.kind, gap: gap,
+                             screenBounds: screen.bounds,
                              electron: electron, run: run,
                              focus: Focus(app: front, window: focused, ownWindow: ownWindow),
                              startedAt: startedAt)
             }
         }
+    }
+
+    /// Arranges again, for the Dock's new room, the windows that the last arrange placed and
+    /// that nobody moved or resized since (the user's request of 7 December 2026: they are
+    /// still in this app's care). The plan has only the windows that the arrange placed, so
+    /// each keeps its place in its zone. A window that was moved or resized since is no longer
+    /// moved, but it keeps its place in the plan while it stays open, so the others do not move
+    /// into its place. Nothing is raised, and the app in use stays in use. Call it after the
+    /// Dock changed.
+    @MainActor
+    public func followDock(setup: ArrangeSetup, gap: CGFloat) {
+        let record = Self.arranged.withLock { $0 }
+        guard !record.isEmpty, AXIsProcessTrusted(), let main = NSScreen.screens.first else { return }
+        let screens = Self.screens(zones: AppZones(setup: setup), main: main, only: Set(record.values.map(\.pid)))
+        let electron = Self.electronApps()
+        let run = Self.generation.next()
+        queue.async {
+            DispatchQueue.concurrentPerform(iterations: screens.count) { index in
+                let screen = screens[index]
+                Self.arrange(apps: screen.apps, setup: setup, area: screen.area, kind: screen.kind, gap: gap,
+                             screenBounds: screen.bounds, electron: electron, run: run,
+                             focus: Focus(app: nil, window: nil, ownWindow: nil), follow: record)
+            }
+        }
+    }
+
+    /// A window that an arrange placed: its app, the frame it ended at, and whether the person
+    /// moved or resized it since.
+    private struct Placed {
+        let pid: pid_t
+        let frame: CGRect
+        var touched = false
+    }
+
+    /// The windows that the last arrange placed, by window number (`followDock`).
+    private static let arranged = OSAllocatedUnfairLock<[CGWindowID: Placed]>(initialState: [:])
+
+    /// Each screen (in Accessibility coordinates) with its usable area, its kind and the apps
+    /// whose windows an arrange moves: every app that shows in the Dock and is not hidden, or
+    /// only the apps of `only`.
+    @MainActor
+    private static func screens(zones: AppZones, main: NSScreen, only: Set<pid_t>? = nil)
+        -> [(bounds: CGRect, area: CGRect, kind: ScreenKind, apps: [RunningApp])] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let browsers = Self.browsers()
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != ownPID }
+            .filter { only?.contains($0.processIdentifier) ?? true }
+            .map { ($0, AppInfo(bundleURL: $0.bundleURL, bundleIdentifier: $0.bundleIdentifier, browsers: browsers)) }
+        return NSScreen.screens.map { screen in
+            // Screen coordinates with y down from the top of the main screen, as Accessibility uses.
+            let bounds = CGRect(x: screen.frame.minX, y: main.frame.maxY - screen.frame.maxY,
+                                width: screen.frame.width, height: screen.frame.height)
+            // The menu bar from AppKit; the Dock read from the Dock itself, so the person's own
+            // Dock settings (auto-hide, size, edge) count at once, on the screen that has it.
+            let area = DockSpace.usableArea(of: bounds, menuBarHeight: screen.frame.maxY - screen.visibleFrame.maxY)
+            let apps = running.map { app, info in
+                RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size),
+                           bundle: info.bundleIdentifier)
+            }
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            let kind = ScreenKind(size: screen.frame.size,
+                                  isBuiltIn: number.map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false)
+            return (bounds, area, kind, apps)
+        }
+    }
+
+    /// Electron apps raise a window a little later than they are asked.
+    private static func electronApps() -> Set<pid_t> {
+        Set(NSWorkspace.shared.runningApplications.filter { app in
+            app.bundleURL.map { FileManager.default.fileExists(
+                atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
+        }.map(\.processIdentifier))
     }
 
     private struct RunningApp {
@@ -141,6 +198,8 @@ public final class WindowArranger: @unchecked Sendable {
         let frame: CGRect
         /// Its place front to back on the screen now: 0 is in front.
         let depth: Int
+        /// The window server's number for it.
+        let number: CGWindowID
     }
 
     /// A window and the size that was asked for it (its app's size), for the fix-ups.
@@ -174,9 +233,10 @@ public final class WindowArranger: @unchecked Sendable {
         }
     }
 
-    private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, gap: CGFloat, screenBounds: CGRect,
+    private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, kind: ScreenKind, gap: CGFloat,
+                                screenBounds: CGRect,
                                 electron: Set<pid_t>, run: Int, focus: Focus, again: Bool = true,
-                                startedAt: Date = Date()) {
+                                startedAt: Date = Date(), follow: [CGWindowID: Placed]? = nil) {
         let timing = Timing(start: startedAt)
         timing.mark("prepare")
         let depths = Self.depths()
@@ -185,14 +245,22 @@ public final class WindowArranger: @unchecked Sendable {
         // 800 × 600, Reeder a height its content needs). Sizes are learnt after the move
         // (`followUp`). Read once here, not for each window.
         let known = KeptSizeStore.shared.sizes()
+        let fixed = KeptSizeStore.shared.fixedSides()
         var found: [Window] = []
         var entries: [PlanEntry] = []
         var requested: [ObjectIdentifier: Asked] = [:]
         for app in apps {
             for window in windows(of: app.pid, on: screenBounds, depths: depths) {
+                // Following the Dock: only the windows that the last arrange placed.
+                if let follow, follow[window.number] == nil { continue }
                 found.append(window)
-                entries.append(PlanEntry(id: found.count - 1, frame: window.frame, depth: window.depth,
-                                         keptSize: KeptSizeStore.key(app: app.bundle, asked: app.facts.size).flatMap { known[$0] },
+                // A followed window goes to the nearest place from where the arrange put it, so
+                // a window that the person moved keeps the place that it had.
+                entries.append(PlanEntry(id: found.count - 1, frame: follow?[window.number]?.frame ?? window.frame,
+                                         depth: window.depth,
+                                         keptSize: KeptSizeStore.kept(asked: app.facts.size,
+                                                                      learnt: KeptSizeStore.key(app: app.bundle, asked: app.facts.size).flatMap { known[$0] },
+                                                                      fixed: app.bundle.flatMap { fixed[$0] }),
                                          app: app.facts))
                 requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size, bundle: app.bundle)
             }
@@ -200,10 +268,22 @@ public final class WindowArranger: @unchecked Sendable {
         timing.mark("read windows")
         // The zone of the window in use comes in front of the other zones.
         let front = focus.window.flatMap { window in found.firstIndex { CFEqual($0.element, window) } }
-        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front)
+        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, kind: kind, setup: setup, front: front)
         timing.mark("layout")
-        let plans = plan.targets.map { target in
-            (element: found[target.id].element, pid: found[target.id].pid, frame: target.frame)
+        var plans = plan.targets.map { target in
+            (element: found[target.id].element, pid: found[target.id].pid, frame: target.frame,
+             number: found[target.id].number)
+        }
+        if let follow {
+            // A window moved or resized since the arrange is the person's again: it stays where
+            // it is from now on. It still counts in the plan while it is open, so the others keep
+            // their places: taken out of the record, it let the windows of its zone move one
+            // step into its place at the next Dock change (tested on the user's screen).
+            let touched = Set(found.filter { window in
+                follow[window.number].map { $0.touched || !close($0.frame, window.frame) } ?? true
+            }.map(\.number))
+            arranged.withLock { record in touched.forEach { record[$0]?.touched = true } }
+            plans.removeAll { touched.contains($0.number) }
         }
         // A window already in place stays as it is. The windows of different apps are placed at
         // the same time, because each app answers on its own.
@@ -211,6 +291,15 @@ public final class WindowArranger: @unchecked Sendable {
             if frame(of: plan.element).map({ close($0, plan.frame) }) != true { place(plan.element, at: plan.frame) }
         }
         timing.mark("place")
+        // Recorded at once with the frames asked, then with the frames that the windows end at.
+        record(plans.map { ($0.number, Placed(pid: $0.pid, frame: $0.frame)) })
+        if follow != nil {
+            // Nothing is raised, and the app in use stays in use.
+            followUp(plans, requested: requested, area: area, run: run, again: again,
+                     redo: { arrange(apps: apps, setup: setup, area: area, kind: kind, gap: gap, screenBounds: screenBounds,
+                                     electron: electron, run: run, focus: focus, again: false, follow: arranged.withLock { $0 }) })
+            return
+        }
         // Zone by zone, back to front (the middle last in the standard zones), so the window in
         // use ends in front. A group already in its order is not in the plan (moving windows
         // does not change the order front to back).
@@ -226,17 +315,20 @@ public final class WindowArranger: @unchecked Sendable {
         focus.restore()
         timing.save()
         followUp(plans, requested: requested, area: area, run: run, again: again,
-                 redo: { arrange(apps: apps, setup: setup, area: area, gap: gap, screenBounds: screenBounds, electron: electron,
-                                 run: run, focus: focus, again: false) })
+                 redo: { arrange(apps: apps, setup: setup, area: area, kind: kind, gap: gap, screenBounds: screenBounds, electron: electron,
+                                 run: run, focus: focus, again: false, follow: nil) })
     }
 
     private static let generation = Generation()
+    /// A side that stays smaller than asked by this share or more is a fixed size, and is learnt
+    /// (`followUp`); it then counts for every size asked (`KeptSizeStore.fixedSides`).
+    static let fixedSideShare = KeptSizeStore.fixedSideShare
 
     /// After the move, in the background, up to 1 s: windows still on their way (apps that
     /// animate, Finder putting a window back) are placed again every 0.3 s; a window that stopped
     /// at another size than asked has that size saved for its app (`KeptSizeStore`), and the
     /// arrange runs once more with it. A newer arrange stops this at once.
-    private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect)],
+    private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect, number: CGWindowID)],
                                  requested: [ObjectIdentifier: Asked],
                                  area: CGRect, run: Int, again: Bool, redo: () -> Void) {
         var waiting = plans
@@ -269,17 +361,25 @@ public final class WindowArranger: @unchecked Sendable {
                 if reads >= 3, near, !close(now.size, wanted), let asked = requested[id],
                    patient || !close(now.size, asked.window.frame.size),
                    Date().timeIntervalSince(placedAt) > 0.25 {
-                    // Only a side that stayed larger than asked is learnt (a smallest size). A
-                    // side that stayed smaller (Finder rounds its height down: 591 for 624) is
-                    // not: learnt, it made the next layout smaller, and each arrange smaller again.
+                    // A side that stayed larger than asked is learnt (a smallest size). A side that
+                    // stayed a little smaller is not (Finder rounds its height down: 591 for 624;
+                    // learnt, it made the next layout smaller, and each arrange smaller again).
+                    // A side that stayed much smaller and did not change at all is a fixed size
+                    // (System Settings keeps its width): it is learnt, so the next layout places
+                    // the window at its real size, a boat in the middle of its place (the owner's
+                    // report: System Settings as a boat sat at the left of the zone).
+                    let before = asked.window.frame.size
                     let grew = (width: now.width > wanted.width + 2, height: now.height > wanted.height + 2)
+                    let fixed = (width: now.width < wanted.width * (1 - Self.fixedSideShare) && abs(now.width - before.width) <= 1,
+                                 height: now.height < wanted.height * (1 - Self.fixedSideShare) && abs(now.height - before.height) <= 1)
                     // A window larger than asked can stick out of the screen (WhatsApp did on the
                     // user's laptop): it moves back onto it at once.
                     pullIn(plan.element, from: now, into: area)
-                    if grew.width || grew.height {
+                    let learnsWidth = grew.width || fixed.width, learnsHeight = grew.height || fixed.height
+                    if learnsWidth || learnsHeight {
                         let base = asked.size
-                        let kept = CGSize(width: grew.width ? max(now.width, base.width) : base.width,
-                                          height: grew.height ? max(now.height, base.height) : base.height)
+                        let kept = CGSize(width: grew.width ? max(now.width, base.width) : fixed.width ? now.width : base.width,
+                                          height: grew.height ? max(now.height, base.height) : fixed.height ? now.height : base.height)
                         KeptSizeStore.shared.remember(kept, app: asked.bundle, asked: base)
                         learnt = true
                     }
@@ -295,8 +395,19 @@ public final class WindowArranger: @unchecked Sendable {
         // A window still not in place after the fix-ups at least stays on the screen.
         if generation.isCurrent(run) {
             for plan in waiting { if let now = frame(of: plan.element) { pullIn(plan.element, from: now, into: area) } }
+            // The frames that the windows ended at, so a window that kept another size than
+            // asked still counts as not moved (`followDock`).
+            record(plans.compactMap { plan in
+                frame(of: plan.element).map { (plan.number, Placed(pid: plan.pid, frame: $0)) }
+            })
         }
         if learnt, again, generation.isCurrent(run) { redo() }
+    }
+
+    private static func record(_ windows: [(CGWindowID, Placed)]) {
+        arranged.withLock { record in
+            for (number, placed) in windows where number != 0 { record[number] = placed }
+        }
     }
 
     /// Moves a window that sticks out of `area` back onto it, at its own size.
@@ -364,7 +475,7 @@ public final class WindowArranger: @unchecked Sendable {
                   screenBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
             var number: CGWindowID = 0
             _ = _AXUIElementGetWindow(element, &number)
-            return Window(element: element, pid: pid, frame: frame, depth: depths[number] ?? .max)
+            return Window(element: element, pid: pid, frame: frame, depth: depths[number] ?? .max, number: number)
         }
     }
 

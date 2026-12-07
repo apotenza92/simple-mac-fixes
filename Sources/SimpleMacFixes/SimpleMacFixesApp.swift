@@ -12,6 +12,9 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private var menuBarIcon: MenuBarIconSetting?
     private var launchedAtLogin = false
+    private var arrangeHotKey: GlobalHotKey?
+    /// The dev build's settings, shared with the installed app.
+    private let sharedSettings = SharedSettings()
 
     static func main() {
         // Helper modes used by display switching; they never show UI.
@@ -25,26 +28,11 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any feature reads its settings.
+        sharedSettings?.pull()
         let event = NSAppleEventManager.shared().currentAppleEvent
         launchedAtLogin = event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
-                                                     forEventClass: AEEventClass(kInternetEventClass),
-                                                     andEventID: AEEventID(kAEGetURL))
-    }
-
-    /// `simplemacfixes://arrange-windows` and `simplemacfixes://maximize-windows`
-    /// (`simplemacfixes-dev://` for the dev build), for
-    /// Raycast, Shortcuts or a keyboard tool. A link that opens the app first waits until
-    /// the app has started.
-    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
-              let url = URL(string: text), ["arrange-windows", "maximize-windows"].contains(url.host) else { return }
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                if url.host == "maximize-windows" { self?.maximizeAllWindows() } else { self?.arrangeWindows() }
-            }
-        }
     }
 
     /// A window of this app that the person uses (Settings), not the menu bar icon's own
@@ -61,8 +49,7 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
 
     private func arrangeWindows() {
         guard let features else { return }
-        // Opening a link brings this app forward. Give the person back the app they
-        // were in, unless Settings is open.
+        // Give the person back the app they were in, unless Settings is open.
         if NSApp.isActive, !showsWindow { NSApp.hide(nil) }
         if AXIsProcessTrusted() {
             features.arrangeWindows()
@@ -93,8 +80,13 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
                                     openSettings: { [weak settings] in settings?.show() },
                                     arrangeWindows: { [weak self] in self?.arrangeWindows() },
                                     maximizeAllWindows: { [weak self] in self?.maximizeAllWindows() })
+        arrangeHotKey = GlobalHotKey(keyCode: GlobalHotKey.arrangeKeyCode, modifiers: GlobalHotKey.arrangeModifiers) { [weak self] in
+            self?.arrangeWindows()
+        }
+        if arrangeHotKey == nil { NSLog("Simple Mac Fixes: another app holds ⌃⌥⇧⌘A; Arrange Windows has no shortcut") }
         features.start()
         model.start()
+        sharedSettings?.startPushing()
         // Without the icon, Settings is the only way in. The setup guide covers first launch.
         if !menuBarIcon.isShown, !launchedAtLogin, model.hasCompletedSetup { settings.show() }
     }
@@ -108,5 +100,6 @@ final class SimpleMacFixesApp: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         features?.stop()
         model?.stop()
+        sharedSettings?.push()
     }
 }

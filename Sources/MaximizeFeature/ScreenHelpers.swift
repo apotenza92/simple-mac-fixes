@@ -9,13 +9,17 @@ struct ScreenDescriptor: Equatable {
 }
 
 enum ScreenHelpers {
+    /// Each screen with its usable area less the room the Dock really takes (`DockRoom`).
     static func currentScreens() -> [ScreenDescriptor] {
-        NSScreen.screens.enumerated().map { index, screen in
+        let screens = NSScreen.screens
+        let primaryHeight = (screens.first { $0.frame.origin == .zero } ?? screens.first)?.frame.maxY ?? 0
+        let dock = DockRoom.current(primaryHeight: primaryHeight)
+        return screens.enumerated().map { index, screen in
             let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
             return ScreenDescriptor(
                 identifier: screenNumber?.stringValue ?? "screen-\(index)",
                 frame: screen.frame,
-                visibleFrame: screen.visibleFrame
+                visibleFrame: DockRoom.usableFrame(screenFrame: screen.frame, visibleFrame: screen.visibleFrame, dock: dock)
             )
         }
     }

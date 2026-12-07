@@ -78,10 +78,11 @@ public enum WindowLayout {
         let spanDown = CGFloat(points.map(\.y).max() ?? 0)
         var step = spacing.step
         let minimumStep = spacing.minimumStep
-        // With a Diagonal overlap, each window lies that share over the last one, across and
-        // down, so the step is the rest of the largest window. With none, the spacing's fixed step.
+        // With a Diagonal overlap, each window hides that share of the area of the last one: it
+        // lies the square root of the share over it, across and down (`shareEachWay`), so the step
+        // is the rest of the largest window. With none, the spacing's fixed step.
         if let overlap {
-            let shown = 1 - min(max(overlap, 0), 1)
+            let shown = 1 - shareEachWay(hiding: overlap)
             step = CGSize(width: max(minimumStep.width, (size.width * shown).rounded()),
                           height: max(minimumStep.height, (size.height * shown).rounded()))
         }

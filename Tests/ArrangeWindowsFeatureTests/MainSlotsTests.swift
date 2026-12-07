@@ -24,10 +24,12 @@ final class MainSlotsTests: XCTestCase {
         let result = plan(twoHulls, area: S.ultrawide, setup: .standard)
         let stack = mains(result)
         XCTAssertEqual(stack.count, 2)
-        // One stack in the middle: straight down from one another, one step apart.
-        XCTAssertEqual(stack[0].frame.minX, stack[1].frame.minX)
-        XCTAssertEqual(abs(stack[0].frame.minY - stack[1].frame.minY), WindowLayout.step.height)
-        XCTAssertEqual(stack[0].frame.midX, S.ultrawide.midX, accuracy: 2)
+        // One stack in the middle: one boat step apart, down and to the right.
+        let largest = CGSize(width: max(stack[0].frame.width, stack[1].frame.width),
+                             height: max(stack[0].frame.height, stack[1].frame.height))
+        let step = WindowLayout.boatStep(for: largest, overlap: WindowLayout.boatOverlap)
+        XCTAssertEqual(abs(stack[0].frame.minY - stack[1].frame.minY), step.height)
+        XCTAssertEqual(stack[0].frame.union(stack[1].frame).midX, S.ultrawide.midX, accuracy: 2)
     }
 
     func testTwoMainSlotsGiveTwoMiddlesOnAnOrdinaryScreen() {
@@ -76,8 +78,9 @@ final class MainSlotsTests: XCTestCase {
         let apps = [S.t3, S.word, S.excel, S.butter, S.finder]
         let stack = mains(plan(apps, area: S.large, setup: S.mainSlots(3)))
         XCTAssertEqual(stack.count, 4)
-        // Main 3 and Main 4 share the left middle, one step apart.
-        XCTAssertEqual(stack[2].frame.minX, stack[3].frame.minX)
+        // Main 3 and Main 4 share the left middle, one diagonal step apart.
+        XCTAssertTrue(stack[2].frame.intersects(stack[3].frame))
+        XCTAssertLessThan(abs(stack[2].frame.minX - stack[3].frame.minX), stack[2].frame.width / 4)
         XCTAssertLessThan(stack[2].frame.midX, S.large.midX)
     }
 
@@ -108,7 +111,8 @@ final class MainSlotsTests: XCTestCase {
             setup = ArrangeSetup.standard
             setup.zones[middle].room = room
             let one = mains(plan(twoHulls, area: S.ultrawide, setup: setup))
-            XCTAssertEqual(one[0].frame.minX, one[1].frame.minX, "\(room): one middle")
+            XCTAssertTrue(one[0].frame.intersects(one[1].frame), "\(room): one middle")
+            XCTAssertLessThan(abs(one[0].frame.minX - one[1].frame.minX), one[0].frame.width / 4, "\(room): one middle")
         }
     }
 

@@ -68,21 +68,21 @@ final class ZoneEditorModelTests: XCTestCase {
         // It stays through a save and a load.
         let loaded = try JSONDecoder().decode(ArrangeSetup.self, from: JSONEncoder().encode(model.setup)).normalized()
         XCTAssertEqual(loaded, model.setup)
-        // Tall is not a size for other apps, and the built-in size is saved as no choice.
-        model.setOtherAppsSize(.tall)
-        XCTAssertEqual(model.setup.otherAppsSize, .large)
+        // The built-in size is saved as no choice.
         model.setOtherAppsSize(.usual)
         XCTAssertEqual(model.setup, .standard)
     }
 
     func testAKindOfDisplayIsFoundFromItsUsableArea() {
-        XCTAssertEqual(ScreenKind(area: AppProfiles.compactArea), .laptop)
-        XCTAssertEqual(ScreenKind(area: CGSize(width: 1728, height: 1040)), .laptop)
-        XCTAssertEqual(ScreenKind(area: CGSize(width: 1920, height: 1012)), .large)
-        XCTAssertEqual(ScreenKind(area: AppProfiles.referenceArea), .large)
-        XCTAssertEqual(ScreenKind(area: CGSize(width: 3840, height: 2060)), .large)
-        XCTAssertEqual(ScreenKind(area: CGSize(width: 3440, height: 1380)), .veryWide)
-        XCTAssertEqual(ScreenKind(area: CGSize(width: 2560, height: 1010)), .veryWide)
+        // The laptop's own screen is a laptop, whatever its size.
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 1470, height: 956), isBuiltIn: true), .laptop)
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 2056, height: 1329), isBuiltIn: true), .laptop)
+        // Any other screen goes by its shape.
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 1280, height: 720), isBuiltIn: false), .large)
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 1920, height: 1080), isBuiltIn: false), .large)
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 2560, height: 1440), isBuiltIn: false), .large)
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 3440, height: 1440), isBuiltIn: false), .veryWide)
+        XCTAssertEqual(ScreenKind(size: CGSize(width: 5120, height: 1440), isBuiltIn: false), .veryWide)
     }
 
     func testAKindOfDisplayHasItsOwnBoatSettings() throws {
@@ -113,14 +113,14 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertTrue(large[0].intersects(large[1]), "one stack of boats on a large screen")
         // An edit for All displays leaves the kind's own settings.
         model.screenKind = nil
-        model.setStack(.diagonal, for: "middle")
-        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: .veryWide)?.stack, .straightDown)
-        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: .large)?.stack, .diagonal)
+        model.setFirstBoat(.bottom, for: "middle")
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: .veryWide)?.firstBoat, .top)
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: .large)?.firstBoat, .bottom)
         // The kind goes back to the zone's settings, and settings equal to the zone's are not kept.
         model.useAllDisplaysValues(for: .veryWide, in: "middle")
         XCTAssertFalse(model.hasOwnValues(.veryWide, in: "middle"))
         model.screenKind = .laptop
-        model.setStack(.diagonal, for: "middle")
+        model.setFirstBoat(.bottom, for: "middle")
         XCTAssertFalse(model.hasOwnValues(.laptop, in: "middle"))
         // A zone with another layout keeps none.
         model.screenKind = .large
@@ -129,16 +129,18 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "middle")?.screens, [:])
     }
 
-    /// In a Diagonal zone each window lies the Diagonal overlap share over the last one, across
-    /// and down, when the windows fit. It is 95% by default, whatever the boats' Overlap is.
+    /// In a Diagonal zone each window hides the Diagonal overlap share of the area of the last
+    /// one: it lies the square root of it over it, across and down, when the windows fit. It is 90%
+    /// by default, whatever the boats' Overlap is.
     func testDiagonalOverlapSetsTheStepsOfADiagonalZone() {
-        XCTAssertEqual(WindowLayout.diagonalOverlap, 0.95)
+        XCTAssertEqual(WindowLayout.diagonalOverlap, 0.9)
         let size = CGSize(width: 800, height: 600)
         for overlap in [0.7, 0.9] as [CGFloat] {
             let slots = WindowLayout.slots(count: 2, size: size, anchor: .top, layout: .diagonal, in: Sample.large, overlap: overlap)
             let over = slots[0].frame.intersection(slots[1].frame)
-            XCTAssertEqual(over.width / size.width, overlap, accuracy: 0.01)
-            XCTAssertEqual(over.height / size.height, overlap, accuracy: 0.01)
+            XCTAssertEqual(over.width / size.width, overlap.squareRoot(), accuracy: 0.01)
+            XCTAssertEqual(over.height / size.height, overlap.squareRoot(), accuracy: 0.01)
+            XCTAssertEqual(over.width * over.height / (size.width * size.height), overlap, accuracy: 0.01)
         }
         // With no overlap given, the fixed step.
         let fixed = WindowLayout.slots(count: 2, size: size, anchor: .top, layout: .diagonal, in: Sample.large)
@@ -231,6 +233,24 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(model.setup.zone(id: "middle")?.layout, .mainAndAround(MainAndAround(overlap: 0.5, aroundShare: 0.7)))
     }
 
+    /// Boat overlap is its own value, apart from the oars' Overlap, inside its range, and only in a
+    /// Boat and oars zone. A setup saved before it loads with the default.
+    func testBoatOverlap() throws {
+        var model = model()
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: nil)?.boatOverlap, Double(WindowLayout.boatOverlap))
+        model.setBoatOverlap(0.8, for: "middle")
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: nil)?.boatOverlap, 0.8)
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: nil)?.overlap, Double(WindowLayout.overlap))
+        model.setBoatOverlap(3, for: "middle")
+        XCTAssertEqual(model.setup.zone(id: "middle")?.values(on: nil)?.boatOverlap, 1)
+        let before = model.setup
+        model.setBoatOverlap(0.5, for: "topLeft")
+        XCTAssertEqual(model.setup, before, "a Diagonal zone has no boats")
+        let old = #"{"overlap":0.7,"aroundShare":0.75,"stack":"diagonal"}"#
+        let loaded = try JSONDecoder().decode(MainAndAround.self, from: Data(old.utf8))
+        XCTAssertEqual(loaded.boatOverlap, Double(WindowLayout.boatOverlap))
+    }
+
     func testCoverAndSizeStayInTheirRangesAndOnlyApplyToMainAndAround() {
         var model = model()
         model.setCover(5, for: "middle")
@@ -245,12 +265,12 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setSize(0.5, for: "topLeft")
         XCTAssertEqual(model.setup, before, "a corner zone has no Cover or Size")
         // A Diagonal zone has its own overlap, apart from the boats': the default is no choice.
-        XCTAssertEqual(model.setup.zone(id: "topLeft")?.shownOverlap, 0.95)
+        XCTAssertEqual(model.setup.zone(id: "topLeft")?.shownOverlap, 0.9)
         model.setDiagonalOverlap(0.5, for: "topLeft")
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.overlap, 0.5)
         model.setDiagonalOverlap(7, for: "topLeft")
         XCTAssertEqual(model.setup.zone(id: "topLeft")?.overlap, 1)
-        model.setDiagonalOverlap(0.95, for: "topLeft")
+        model.setDiagonalOverlap(0.9, for: "topLeft")
         XCTAssertEqual(model.setup, before)
         model.setDiagonalOverlap(0.5, for: "middle")
         XCTAssertEqual(model.setup, before, "a Boat and oars zone has no Diagonal overlap")
@@ -610,14 +630,15 @@ final class ZoneEditorModelTests: XCTestCase {
             ("com.apple.Music", "public.app-category.music", .small),                      // no size of its own
             ("com.t3tools.t3code", nil, .small),                                           // no size of its own
             ("com.ardia.browser", nil, .large),                                            // browser
-            ("com.apple.reminders", nil, .tall),                                           // tall list
+            ("com.apple.reminders", nil, .small),                                          // tall list, flipped
         ]
         for (id, category, size) in cases {
             let info = AppInfo(bundleIdentifier: id, category: category, isBrowser: false)
             XCTAssertEqual(model.shownSize(of: id, in: "middle", info: info), size, id)
         }
         // With no installed app, the identifier alone gives a known shape.
-        XCTAssertEqual(model.shownSize(of: "com.apple.reminders", in: "bottomLeft", info: nil), .tall)
+        XCTAssertEqual(model.shownSize(of: "com.apple.reminders", in: "bottomLeft", info: nil), .small)
+        XCTAssertTrue(model.shownFlipped(of: "com.apple.reminders", in: "bottomLeft", info: nil))
         // A size the person chose wins.
         model.setAppSize(.small, for: "com.apple.mail", in: "bottomLeft")
         XCTAssertEqual(model.shownSize(of: "com.apple.mail", in: "bottomLeft", info: nil), .small)
@@ -646,9 +667,9 @@ final class ZoneEditorModelTests: XCTestCase {
     func testChoosingAnotherSizeSavesIt() {
         var model = model()
         // A listed app keeps its place and gets the size.
-        model.chooseAppSize(.tall, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        model.chooseAppSize(.extraLarge, for: "com.apple.mail", in: "bottomLeft", info: nil)
         XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.first,
-                       ZoneApp(bundleIdentifier: "com.apple.mail", size: .tall))
+                       ZoneApp(bundleIdentifier: "com.apple.mail", size: .extraLarge))
         // An app that is not listed is listed at the end of the zone, with the size.
         model.chooseAppSize(.large, for: "com.apple.podcasts", in: "topRight", info: nil)
         XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last,
@@ -656,15 +677,64 @@ final class ZoneEditorModelTests: XCTestCase {
         assertValid(model)
     }
 
-    func testTallIsTheTallListsShape() {
-        XCTAssertEqual(ZoneWindowSize.tall.rule, AppShape.tallList.rule)
-        XCTAssertEqual(ZoneWindowSize.tall.size, CGSize(width: 600, height: 1000))
-        XCTAssertEqual(ZoneWindowSize.steps, ZoneWindowSize.allCases.filter { $0 != .tall })
-        // It is saved and read back like the others.
-        let app = ZoneApp(bundleIdentifier: "com.apple.reminders", size: .tall)
+    func testASavedTallSizeLoadsAsSmallFlipped() throws {
+        let json = #"{"bundleIdentifier":"com.apple.reminders","size":"tall"}"#
+        let app = try JSONDecoder().decode(ZoneApp.self, from: Data(json.utf8))
+        XCTAssertEqual(app, ZoneApp(bundleIdentifier: "com.apple.reminders", size: .small, flipped: true))
+        // The switch is saved and read back.
         XCTAssertEqual(try JSONDecoder().decode(ZoneApp.self, from: JSONEncoder().encode(app)), app)
-        // It is not the size for other apps.
-        XCTAssertNotEqual(ZoneWindowSize.usual, .tall)
+        // A saved size for other apps of Tall loads as Small, so the setup still loads.
+        XCTAssertEqual(try JSONDecoder().decode(ZoneWindowSize.self, from: Data(#""tall""#.utf8)), .small)
+    }
+
+    func testFlippingSwapsTheWidthAndTheHeight() {
+        // On a screen where every size fits on its side, a flip only swaps the two sides.
+        let portrait = CGSize(width: 1336, height: 2560)
+        for step in ZoneWindowSize.steps {
+            let wide = step.rule.size(on: portrait)
+            XCTAssertEqual(AppProfiles.flippedSize(step, screen: portrait), CGSize(width: wide.height, height: wide.width))
+        }
+        // Never narrower than the app's least width (Finder's toolbar).
+        let finder = AppInfo(bundleIdentifier: "com.apple.finder", category: nil, isBrowser: false)
+        XCTAssertEqual(AppProfiles.size(for: finder, otherAppsSize: .small, flipped: true,
+                                        screen: AppProfiles.referenceArea).width, 900)
+    }
+
+    func testEveryFlippedSizeHasItsOwnHeight() {
+        // The owner's report: on the laptop Medium, Large and Extra large were all as high as the
+        // screen. The heights now go up in equal steps to the screen's height, each in its shape.
+        for screen in [AppProfiles.referenceArea, AppProfiles.compactArea] {
+            let sizes = ZoneWindowSize.steps.map { AppProfiles.flippedSize($0, screen: screen) }
+            let heights = sizes.map(\.height)
+            XCTAssertEqual(heights.first, ZoneWindowSize.extraSmall.rule.size(on: screen).width)
+            XCTAssertEqual(heights.last, screen.height)
+            let steps = zip(heights.dropFirst(), heights).map { $0 - $1 }
+            XCTAssertTrue(steps.allSatisfy { $0 > 0 }, "\(heights)")
+            XCTAssertLessThanOrEqual((steps.max() ?? 0) - (steps.min() ?? 0), 1, "\(heights)")
+            for (step, size) in zip(ZoneWindowSize.steps, sizes) {
+                let wide = step.rule.size(on: screen)
+                XCTAssertEqual(size.width / size.height, wide.height / wide.width, accuracy: 0.01)
+            }
+        }
+    }
+
+    func testTheFlipSwitchSavesOnlyAChange() {
+        var model = model()
+        let before = model
+        // Reminders is flipped by itself: turning it on changes nothing.
+        model.chooseAppFlipped(true, for: "com.apple.reminders", in: "bottomLeft", info: nil)
+        XCTAssertEqual(model, before)
+        // Mail is not: turning it on saves it, and off again saves no choice.
+        model.chooseAppFlipped(true, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.first?.flipped, true)
+        XCTAssertTrue(model.shownFlipped(of: "com.apple.mail", in: "bottomLeft", info: nil))
+        model.chooseAppFlipped(false, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        XCTAssertNil(model.setup.zone(id: "bottomLeft")?.apps.first?.flipped)
+        // An app that is not listed is listed when the switch changes.
+        model.chooseAppFlipped(true, for: "com.apple.podcasts", in: "topRight", info: nil)
+        XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last,
+                       ZoneApp(bundleIdentifier: "com.apple.podcasts", flipped: true))
+        assertValid(model)
     }
 
     // MARK: All Apps
@@ -753,7 +823,7 @@ final class ZoneEditorModelTests: XCTestCase {
 
     func testTheWordsAreThoseOfTheDesign() {
         XCTAssertEqual(ZoneWindowSize.allCases.map(\.title),
-                       ["Extra small", "Small", "Medium", "Large", "Extra large", "Tall"])
+                       ["Extra small", "Small", "Medium", "Large", "Extra large"])
         XCTAssertFalse(ZoneWindowSize.allCases.map(\.title).contains("Usual"), "the menu never shows Usual")
         XCTAssertEqual(AppRole.allCases.map(\.title), ["Boats", "Oars"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
