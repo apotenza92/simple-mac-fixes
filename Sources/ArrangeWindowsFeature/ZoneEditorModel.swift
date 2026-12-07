@@ -118,6 +118,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
         editValues(id) { $0.overlap = value }
     }
 
+    /// Boat overlap: how much of each main window lies over the one before it in the stack (the
+    /// chosen kind of display's, else the zone's). Only in Main and around.
+    public mutating func setBoatOverlap(_ value: Double, for id: Zone.ID) {
+        guard setup.zone(id: id)?.isMainAndAround == true else { return }
+        editValues(id) { $0.boatOverlap = value }
+    }
+
     /// Diagonal overlap: how much of each window of a Diagonal zone lies over the last one. Only
     /// in a Diagonal zone, and not the Overlap of Boat and oars. Held inside its range.
     public mutating func setDiagonalOverlap(_ value: Double, for id: Zone.ID) {
@@ -138,11 +145,6 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// The corner where the first around window goes. Only in Main and around.
     public mutating func setStart(_ value: AroundStart, for id: Zone.ID) {
         editValues(id) { $0.start = value }
-    }
-
-    /// How the main windows stack: straight down or diagonal. Only in Main and around.
-    public mutating func setStack(_ value: BoatStack, for id: Zone.ID) {
-        editValues(id) { $0.stack = value }
     }
 
     /// Where the first main window of the stack goes: at the top or at the bottom. Only in Main and around.
@@ -219,7 +221,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// The size that the size menu of an app's row shows: never "the app's own", always a real
     /// size. In order: the size the person chose for the app in this zone; else the size nearest
     /// to the app's shape (`ZoneWindowSize.init(nearest:)`: chat Extra small, three panes and
-    /// player Medium, document Large, browser Extra large, tall list Tall); else, for an app with
+    /// player Medium, document Large, browser Extra large, tall list Small); else, for an app with
     /// no shape, the zone's size for other apps, which is the size that the app gets.
     /// `info` is the installed app, when there is one.
     public func shownSize(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> ZoneWindowSize {
@@ -231,6 +233,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The size for other apps, chosen in the Zones window: the size of every app with no shape
     /// and no size of its own, in every zone.
+    /// The choice of Boat or oar for other apps: nil is automatic (`ArrangeSetup.otherAppsRole`).
+    public mutating func setOtherAppsRole(_ role: AppRole?) {
+        guard role != setup.otherAppsRole else { return }
+        setup.otherAppsRole = role
+        commit()
+    }
+
     public mutating func setOtherAppsSize(_ size: ZoneWindowSize) {
         guard ZoneWindowSize.steps.contains(size), size != setup.sizeForOtherApps else { return }
         setup.otherAppsSize = size
@@ -251,6 +260,32 @@ public struct ZoneEditorModel: Equatable, Sendable {
                                        info: AppInfo?) {
         guard size != shownSize(of: bundleIdentifier, in: id, info: info) else { return }
         setAppSize(size, for: bundleIdentifier, in: id)
+    }
+
+    /// Whether the size of an app's windows has its width and height swapped, as the switch of its
+    /// row shows it: the choice for the app in this zone, else the app's own (`usualFlipped`).
+    public func shownFlipped(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> Bool {
+        if let flipped = setup.zone(id: id)?.apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) })?.flipped {
+            return flipped
+        }
+        return AppProfiles.usualFlipped(for: info ?? Self.info(for: bundleIdentifier))
+    }
+
+    /// A change of the switch that swaps width and height, for every chosen app of the zone.
+    public mutating func chooseAppFlipped(_ flipped: Bool, for bundleIdentifiers: [String], in id: Zone.ID,
+                                          info: (String) -> AppInfo?) {
+        for identifier in bundleIdentifiers { chooseAppFlipped(flipped, for: identifier, in: id, info: info(identifier)) }
+    }
+
+    /// A change of the switch that swaps width and height. The value that it shows already
+    /// changes nothing; the app's own value is saved as no choice. Another value lists the app
+    /// when it is not listed, as a size does.
+    public mutating func chooseAppFlipped(_ flipped: Bool, for bundleIdentifier: String, in id: Zone.ID,
+                                          info: AppInfo?) {
+        guard flipped != shownFlipped(of: bundleIdentifier, in: id, info: info) else { return }
+        let usual = AppProfiles.usualFlipped(for: info ?? Self.info(for: bundleIdentifier))
+        guard listsForChange(bundleIdentifier, in: id, isUsual: flipped == usual) else { return }
+        editApp(bundleIdentifier, in: id) { $0.flipped = flipped == usual ? nil : flipped }
     }
 
     /// Whether the app is listed in the zone now, listing it first when it is not and the change is
@@ -403,12 +438,16 @@ public struct ZoneEditorModel: Equatable, Sendable {
         addApp(rows[source], to: id, at: above)
     }
 
-    /// The role that an app has in a zone now, listed or not: the listed role, else main for an
-    /// app of the large kind (the document shape, listed or its own) and around for the rest.
-    /// `info` is the installed app, when there is one.
+    /// The role that an app has in a zone now, listed or not: the listed role, else the role
+    /// chosen for other apps when no zone lists the app (`ArrangeSetup.otherAppsRole`), else main
+    /// for an app of the large kind (the document shape, listed or its own) and around for the
+    /// rest. `info` is the installed app, when there is one.
     public func role(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> AppRole {
         let listed = setup.zone(id: id)?.apps.first { Self.same($0.bundleIdentifier, bundleIdentifier) }
         if let role = listed?.role { return role }
+        // The same test as the planner's (`PlanApp`), so the menus show what the arrange does.
+        if let role = setup.otherAppsRole,
+           AppZones(setup: setup).listing(for: info ?? Self.info(for: bundleIdentifier)) == nil { return role }
         guard let info else { return .around }
         return AppProfiles.shape(for: info) == .document && !AppProfiles.isNeverHull(info) ? .main : .around
     }

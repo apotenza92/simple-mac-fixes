@@ -102,25 +102,28 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     /// own main windows and its own round of around windows. The same on every screen and in
     /// every room: the shape of the screen does not change it.
     public var mainSlots: Int
-    /// How the main windows of one middle stack (UI: Stack): straight down, or down and to the
-    /// right. Either way the first in the list is lowest and in front.
-    public var stack: BoatStack
     /// Where the first main window of the stack goes: at the top or at the bottom. It is in front.
     public var firstBoat: FirstPlace
+    /// How much of each main window lies over the one before it in the stack (UI: the Boats
+    /// group's Overlap; `WindowLayout.boatOverlap`).
+    public var boatOverlap: Double
 
     public init(overlap: Double = Double(WindowLayout.overlap), aroundShare: Double = Double(WindowLayout.satelliteShare),
                 start: AroundStart = .topRight, direction: AroundDirection = .clockwise,
-                mainSlots: Int = 1, stack: BoatStack = .straightDown, firstBoat: FirstPlace = .top) {
+                mainSlots: Int = 1, firstBoat: FirstPlace = .top,
+                boatOverlap: Double = Double(WindowLayout.boatOverlap)) {
         self.overlap = overlap
         self.aroundShare = aroundShare
         self.start = start
         self.direction = direction
         self.mainSlots = mainSlots
-        self.stack = stack
         self.firstBoat = firstBoat
+        self.boatOverlap = boatOverlap
     }
 
-    private enum CodingKeys: String, CodingKey { case overlap, aroundShare, start, direction, mainSlots, stack, firstBoat }
+    private enum CodingKeys: String, CodingKey {
+        case overlap, aroundShare, start, direction, mainSlots, firstBoat, boatOverlap
+    }
 
     /// A saved setup from before the start corner and the direction has neither: it loads as it
     /// always did (top right, clockwise). A value that is not known also gives the default.
@@ -132,9 +135,10 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         direction = (try? values.decodeIfPresent(AroundDirection.self, forKey: .direction)) ?? .clockwise
         // A saved setup from before Main slots has none: it loads with 1.
         mainSlots = (try? values.decodeIfPresent(Int.self, forKey: .mainSlots)) ?? 1
-        // A saved setup from before the choice of stack has none: it loads straight down.
-        stack = (try? values.decodeIfPresent(BoatStack.self, forKey: .stack)) ?? .straightDown
+        // A saved `stack` (straight or diagonal) is no longer read: every stack is diagonal.
         firstBoat = (try? values.decodeIfPresent(FirstPlace.self, forKey: .firstBoat)) ?? .top
+        // A saved setup from before Boat overlap has none: it loads with the default.
+        boatOverlap = (try? values.decodeIfPresent(Double.self, forKey: .boatOverlap)) ?? Double(WindowLayout.boatOverlap)
     }
 
     /// Every value inside its range.
@@ -146,29 +150,33 @@ public struct MainAndAround: Codable, Equatable, Sendable {
                              aroundShare: fit(aroundShare, Self.aroundShareRange, Double(WindowLayout.satelliteShare)),
                              start: start, direction: direction,
                              mainSlots: min(max(mainSlots, Self.mainSlotsRange.lowerBound), Self.mainSlotsRange.upperBound),
-                             stack: stack, firstBoat: firstBoat)
+                             firstBoat: firstBoat,
+                             boatOverlap: fit(boatOverlap, Self.overlapRange, Double(WindowLayout.boatOverlap)))
     }
 }
 
 /// A kind of display that a Boat and oars zone can have its own settings for (the owner's request
 /// of 2 December 2026: the screen menu of the Zones window looked like a setting for each display
-/// and was only the preview's shape). The kind comes from a screen's usable area, so a display
-/// needs no name and a new one of the same kind gets the same settings.
+/// and was only the preview's shape). No display is named, so a new one of the same kind gets the
+/// same settings. The rules (the owner's request of 6 December 2026: ask macOS for the laptop's
+/// own screen, and sort the others by their shape): the laptop's own screen is a laptop; any
+/// other screen is very wide at 21:9 or wider, else a large screen. The raw values stay, so saved
+/// settings keep their kind.
 public enum ScreenKind: String, Codable, CaseIterable, Sendable {
     case laptop, large, veryWide
 
-    /// A usable area at least this many times as wide as high is very wide (21:9 and wider; a
-    /// 16:9 screen less its menu bar and Dock is about 1.9, a 21:9 one about 2.5).
-    public static let veryWideRatio: CGFloat = 2.1
-    /// A usable area at least this wide is a large screen (1920 × 1080 and larger, with room for
-    /// a Dock at the side); a narrower one is a laptop.
-    public static let largeWidth: CGFloat = 1800
+    /// A screen at least this many times as wide as high is very wide: 21:9, as the menu says
+    /// (16:9 is 1.78; the screens sold as 21:9 are 2.37 to 2.4, and 32:9 is 3.56).
+    public static let veryWideRatio: CGFloat = 21.0 / 9.0
 
-    public init(area: CGSize) {
-        if area.height > 0, area.width / area.height >= Self.veryWideRatio {
+    /// `size` is the whole screen, or its usable area when no screen is known (a sample).
+    public init(size: CGSize, isBuiltIn: Bool) {
+        if isBuiltIn {
+            self = .laptop
+        } else if size.height > 0, size.width / size.height >= Self.veryWideRatio {
             self = .veryWide
         } else {
-            self = area.width >= Self.largeWidth ? .large : .laptop
+            self = .large
         }
     }
 }
@@ -194,12 +202,14 @@ public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
 
 /// A size of window. Two uses, kept apart:
 /// - a zone's size for other apps (`Zone.otherAppsSize`), for an app with no shape of its own: the
-///   fixed size in `size`, the user's Raycast sizes;
+///   fixed size in `size`, the user's own sizes;
 /// - the size the person chooses for one app (`ZoneApp.size`): a template, `rule`, a share of each
 ///   screen.
-/// The last, Tall, is the tall list's shape (Reminders, to-do apps), not a step of the other five.
+/// A sixth size, Tall, was removed (the owner's request of 6 December 2026: System Settings did
+/// not take it, and its edge sat in the wrong place); an app's own switch now swaps the width and
+/// the height of any size (`ZoneApp.flipped`). A saved Tall loads as Small.
 public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
-    case extraSmall, small, medium, large, extraLarge, tall
+    case extraSmall, small, medium, large, extraLarge
 
     public var size: CGSize {
         switch self {
@@ -208,8 +218,20 @@ public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
         case .medium: CGSize(width: 1152, height: 768)
         case .large: CGSize(width: 1280, height: 800)
         case .extraLarge: CGSize(width: 1440, height: 860)
-        case .tall: CGSize(width: 600, height: 1000)
         }
+    }
+
+    /// The raw value of the removed Tall size.
+    static let legacyTall = "tall"
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == Self.legacyTall { self = .small; return }
+        guard let size = ZoneWindowSize(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "Unknown window size \(raw)"))
+        }
+        self = size
     }
 }
 
@@ -237,43 +259,47 @@ public struct ZoneApp: Codable, Equatable, Sendable {
     /// Nil: the app's own size (`AppProfiles.shape`). Else a template (`ZoneWindowSize.rule`): a
     /// share of each screen, so one choice scales on every screen.
     public var size: ZoneWindowSize?
+    /// The width and the height of the size swapped, for a tall window. Nil: the app's own
+    /// (`AppProfiles.usualFlipped`: on for a tall list, such as Reminders).
+    public var flipped: Bool?
 
-    public init(bundleIdentifier: String, role: AppRole? = nil, size: ZoneWindowSize? = nil) {
+    public init(bundleIdentifier: String, role: AppRole? = nil, size: ZoneWindowSize? = nil, flipped: Bool? = nil) {
         self.bundleIdentifier = bundleIdentifier
         self.role = role
         self.size = size
+        self.flipped = flipped
     }
 
-    private enum CodingKeys: String, CodingKey { case bundleIdentifier, role, size, shape }
+    private enum CodingKeys: String, CodingKey { case bundleIdentifier, role, size, flipped, shape }
 
     /// A value saved before sizes had templates has a `shape` and no `size`: each shape becomes
     /// the template nearest to it (`ZoneWindowSize.init(legacyShape:)`). A value that is not known
-    /// gives the app's own size.
+    /// gives the app's own size. A saved Tall size, or the tall list's shape, loads as Small with
+    /// the width and the height swapped.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         bundleIdentifier = try values.decode(String.self, forKey: .bundleIdentifier)
         role = (try? values.decodeIfPresent(AppRole.self, forKey: .role)) ?? nil
+        flipped = (try? values.decodeIfPresent(Bool.self, forKey: .flipped)) ?? nil
+        let rawSize = (try? values.decodeIfPresent(String.self, forKey: .size)) ?? nil
         if let size = (try? values.decodeIfPresent(ZoneWindowSize.self, forKey: .size)) ?? nil {
             self.size = size
+            if rawSize == ZoneWindowSize.legacyTall, flipped == nil { flipped = true }
         } else {
-            size = ((try? values.decodeIfPresent(String.self, forKey: .shape)) ?? nil)
-                .flatMap(ZoneWindowSize.init(legacyShape:))
+            let shape = (try? values.decodeIfPresent(String.self, forKey: .shape)) ?? nil
+            size = shape.flatMap(ZoneWindowSize.init(legacyShape:))
+            if shape == AppShape.tallList.rawValue, flipped == nil { flipped = true }
         }
     }
 
-    /// Writes `size` only: the old `shape` key is not written again.
+    /// Writes `size` and `flipped` only: the old `shape` key is not written again.
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(bundleIdentifier, forKey: .bundleIdentifier)
         try values.encodeIfPresent(role, forKey: .role)
         try values.encodeIfPresent(size, forKey: .size)
+        try values.encodeIfPresent(flipped, forKey: .flipped)
     }
-}
-
-/// How the main windows of one middle of a Main and around zone stack (the owner's request):
-/// each a step down from the last, or also a step to the right (Diagonal).
-public enum BoatStack: String, Codable, CaseIterable, Sendable {
-    case straightDown, diagonal
 }
 
 /// Where the first window goes (UI: sort order; the owner's request: "let users pick"): the first
@@ -394,11 +420,17 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     /// Nil is the built-in one (`ZoneWindowSize.usual`), so a person who never chose gets a later
     /// default. `normalized` gives it to every zone (`Zone.otherAppsSize`).
     public var otherAppsSize: ZoneWindowSize?
+    /// Boat or oar for an app that no zone lists, in a Boat and oars zone (the owner's request of
+    /// 4 December 2026, in Other apps). Nil is automatic: an app of the large kind (the document
+    /// shape) is a boat and every other app is an oar. A setup saved before has none.
+    public var otherAppsRole: AppRole?
 
-    public init(zones: [Zone], version: Int = ArrangeSetup.version, otherAppsSize: ZoneWindowSize? = nil) {
+    public init(zones: [Zone], version: Int = ArrangeSetup.version, otherAppsSize: ZoneWindowSize? = nil,
+                otherAppsRole: AppRole? = nil) {
         self.version = version
         self.zones = zones
         self.otherAppsSize = otherAppsSize
+        self.otherAppsRole = otherAppsRole
     }
 
     /// The size for other apps in use: the person's choice, else the built-in one.

@@ -17,6 +17,7 @@ final class FeatureController: ObservableObject {
     private let dockPreviews = DockPreviewsFeature()
     private let dockFolderFinder = DockFolderFinderFeature()
     private let instantSpaces = InstantSpacesFeature()
+    private let hyperKey = HyperKeyFeature()
     private let instantDock = InstantDockFeature()
     private let fitDock = FitDockFeature()
     private let windowArranger = WindowArranger()
@@ -73,7 +74,28 @@ final class FeatureController: ObservableObject {
         }
     }
 
+    /// Whether a Hyper app key hides its app when that app is in front (on by default).
+    var hyperKeyHidesAppInFront: Bool {
+        get { defaults.object(forKey: HyperKey.hidesAppInFrontKey) as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            defaults.set(newValue, forKey: HyperKey.hidesAppInFrontKey)
+        }
+    }
+
     private static let dockMagnificationKey = "fitDock.magnification"
+    /// A new key: the old one held "Automatic" (16), a choice that is gone.
+    private static let dockMinimumSizeKey = "fitDock.smallestSize"
+
+    /// The smallest size Fit the Dock gives the Dock, in points; 16 is no minimum.
+    var dockMinimumSize: CGFloat {
+        get { (defaults.object(forKey: Self.dockMinimumSizeKey) as? Double).map { CGFloat($0) } ?? FitDockFeature.standardMinimumTileSize }
+        set {
+            objectWillChange.send()
+            defaults.set(Double(newValue), forKey: Self.dockMinimumSizeKey)
+            fitDock.minimumTileSize = newValue
+        }
+    }
 
     /// How many times the Dock's size an icon grows to under the pointer; 1 is off.
     var dockMagnification: Double {
@@ -94,6 +116,13 @@ final class FeatureController: ObservableObject {
     func chooseSize(_ size: ZoneWindowSize, forApp identifier: String, info: AppInfo) {
         editZones { model in
             model.chooseAppSize(size, for: identifier, in: AppZones.zone(for: info, in: model.setup), info: info)
+        }
+    }
+
+    /// The switch that swaps width and height, changed for an app in the menu bar menu.
+    func chooseFlipped(_ flipped: Bool, forApp identifier: String, info: AppInfo) {
+        editZones { model in
+            model.chooseAppFlipped(flipped, for: identifier, in: AppZones.zone(for: info, in: model.setup), info: info)
         }
     }
 
@@ -194,15 +223,6 @@ final class FeatureController: ObservableObject {
         windowArranger.arrange(setup: arrangeSetup, gap: CGFloat(maximizeGap.rawValue), fromThisApp: fromSettings)
     }
 
-    /// Opens the Zones window, where the person edits the zones. Made once and reused.
-    func openZoneEditor() {
-        let editor = zoneEditor ?? ZoneEditorWindowController(features: self)
-        zoneEditor = editor
-        editor.show()
-    }
-
-    private var zoneEditor: ZoneEditorWindowController?
-
     /// Maximizes every window on every screen, each to its own screen, as the green button
     /// does. On demand only: from the menu or its link.
     func maximizeAllWindows() {
@@ -218,6 +238,8 @@ final class FeatureController: ObservableObject {
         objectWillChange.send()
         defaults.removeObject(forKey: MaximizeGap.defaultsKey)
         defaults.removeObject(forKey: Self.dockMagnificationKey)
+        defaults.removeObject(forKey: Self.dockMinimumSizeKey)
+        defaults.removeObject(forKey: HyperKey.hidesAppInFrontKey)
         ArrangeSetup.reset(in: defaults)
         cachedArrangeSetup = nil
         syncDockApps()
@@ -242,11 +264,18 @@ final class FeatureController: ObservableObject {
         // The old apps would double up on every fix, including at login if they
         // launch after this one. Launch notifications skip menu-bar-only apps,
         // so watch the running list itself.
-        // An app added to the Dock is listed in its zone.
-        workspaceObservers.append(DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.apple.dock.prefchanged"), object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncDockApps() }
-            })
+        // After a Dock change: an app added to the Dock is listed in its zone, and the windows
+        // that the last arrange placed and nobody moved since fit the Dock's new room (the
+        // user's request). The Maximize feature hears of each change (with the Dock's own
+        // notice asked for at once: the block form of that observer held it back while another
+        // app was in front, so this sync did not run then).
+        greenButtonMaximize.dockDidChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.syncDockApps()
+                self.windowArranger.followDock(setup: self.arrangeSetup, gap: CGFloat(self.maximizeGap.rawValue))
+            }
+        }
         syncDockApps()
         NSWorkspace.shared.runningApplications.forEach(quitIfReplaced)
         runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, change in
@@ -268,12 +297,14 @@ final class FeatureController: ObservableObject {
         }
         workspaceObservers.removeAll()
         runningAppsObservation = nil
+        greenButtonMaximize.dockDidChange = nil
         finderCut.stop()
         mouseScrollReversal.stop()
         greenButtonMaximize.stop()
         dockPreviews.stop()
         dockFolderFinder.stop()
         instantSpaces.stop()
+        hyperKey.stop()
         // The Dock goes back to its own settings whenever this app isn't running.
         instantDock.restore()
         fitDock.stop()
@@ -330,13 +361,24 @@ final class FeatureController: ObservableObject {
         // Both shortcut features share one key watcher.
         instantSpaces.configure(systemShortcuts: isActive(.instantSpaces), desktopShortcuts: isActive(.desktopShortcuts))
         let wantSpaces = trusted && isActive(.instantSpaces)
-        if wantSpaces, !instantSpaces.isRunning { _ = instantSpaces.start() }
+        let spacesStarted = wantSpaces && !instantSpaces.isRunning
+        if spacesStarted { _ = instantSpaces.start() }
         if !wantSpaces, instantSpaces.isRunning { instantSpaces.stop() }
+        // The newest tap at the HID level sees each key first. Hyper must come before the space
+        // shortcuts, which take Hyper's modifiers, so it starts again after them.
+        let wantHyper = trusted && isActive(.hyperKey)
+        if wantHyper, spacesStarted, hyperKey.isRunning { hyperKey.stop() }
+        if wantHyper, !hyperKey.isRunning { _ = hyperKey.start() }
+        if !wantHyper {
+            // Also gives Caps Lock back after a run that ended in a crash.
+            if hyperKey.isRunning { hyperKey.stop() } else { HyperKeyFeature.removeMapping() }
+        }
         // Needs no permission. Also undoes a previous run's change after a crash.
         sync(.instantDock, running: instantDock.isApplied, trusted: true,
              start: { [instantDock] in instantDock.apply(); return true }, stop: instantDock.restore)
         // Needs no permission. Off, it also puts back the Dock after a crash while it was on.
         fitDock.magnification = dockMagnification
+        fitDock.minimumTileSize = dockMinimumSize
         sync(.fitDock, running: fitDock.isRunning, trusted: true, start: fitDock.start, stop: fitDock.stop)
         if !isEnabled(.fitDock) { fitDock.restore() }
     }

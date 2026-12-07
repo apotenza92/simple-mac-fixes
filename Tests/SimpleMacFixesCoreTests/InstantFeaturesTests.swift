@@ -92,7 +92,8 @@ import Testing
     #expect(!Feature.desktopShortcuts.enabledByDefault)
     #expect(!Feature.instantSpaces.enabledByDefault)
     #expect(!Feature.instantDock.enabledByDefault)
-    #expect(Feature.allCases.suffix(3) == [.instantDock, .instantSpaces, .desktopShortcuts])
+    #expect(Feature.allCases.suffix(4) == [.instantDock, .instantSpaces, .desktopShortcuts, .hyperKey])
+    #expect(!Feature.hyperKey.enabledByDefault)
     // Instant switching alone never catches Control-Option-Command keys.
     let jump: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
     #expect(SpaceShortcuts.match(keyCode: 18, flags: jump, in: SpaceShortcuts.parse(nil)) == nil)

@@ -63,31 +63,74 @@ extension WindowLayout {
     /// main window and the star fits. 75%, closer to the windows round the main window in
     /// Siracusa's video (about 75% of its width); 65% before.
     public static let satelliteShare: CGFloat = 0.75
-    /// How much of a window on a corner lies over the hull, across and down: 70%, so 30% of
-    /// it shows past the hull's corner (the owner's request of 2 December 2026, from a drawing
-    /// on a screenshot: with every window at its own size, half of Claude stuck out past T3 Code).
-    /// 90% and 85% were tried the same day; the owner came back to 75% when a diagonal stack
-    /// showed the same overlap as a straight one (`stackInset`), then chose 70%. 50% before, from the frames of
-    /// Siracusa's video; 70% before that.
-    public static let overlap: CGFloat = 0.7
-    /// Diagonal overlap: how much of each window of a Diagonal zone lies over the last one. Its own
-    /// value, not the boats' (the owner's choice: 95%, so 5% of each window shows past the next
-    /// one; 90% for a short time before).
-    public static let diagonalOverlap: CGFloat = 0.95
+    /// Every Overlap setting is one measure (the owner's request of 4 December 2026: 80% of the
+    /// boats and 80% of the oars looked completely different): the share of the area of the
+    /// window behind that the window in front hides, so 80% always leaves 20% of it in view. A
+    /// window that moves along one edge only (a straight stack of boats) hides that share of the
+    /// length; a window that lies over another across and down by the same share each way (an
+    /// oar at a boat's corner, a Diagonal zone, a diagonal stack) hides the square of that share,
+    /// so each way takes the square root. Before, each way took the whole share, and 80% hid only
+    /// 64% of an oar.
+    public static func shareEachWay(hiding area: CGFloat) -> CGFloat {
+        sqrt(min(max(area, 0), 1))
+    }
+
+    /// Oar overlap: how much of a window on a corner of the boat the boat hides: 50%, so 71% of
+    /// it lies over the boat each way (the look of the 70% each way that the owner chose on
+    /// 2 December 2026, from a drawing on a screenshot; it hid 49%). 90%, 85% and 75% each way were
+    /// tried the same day; 50% each way before, from the frames of Siracusa's video.
+    public static let overlap: CGFloat = 0.5
+    /// Diagonal overlap: how much of each window of a Diagonal zone the next one hides. Its own
+    /// value, not the boats' (the owner's choice: 95% each way, so 5% of each window shows past
+    /// the next one across and down; now 90% of the area, the same look).
+    public static let diagonalOverlap: CGFloat = 0.9
+    /// Boat overlap: how much of each boat the boat in front of it hides (the owner's request of
+    /// 4 December 2026: the oars had an Overlap and the boats none). 90%, the same as Diagonal
+    /// overlap (the owner's request of 6 December 2026: "default overlap of 90 for diagonal
+    /// things"; 95% before, from a straight stack).
+    public static let boatOverlap: CGFloat = 0.9
+
+    /// The step from one boat of a stack to the next, for boats of `size` of which the next boat
+    /// hides `overlap` of the area. Every stack is diagonal (the owner's request of 6 December
+    /// 2026: the straight stack was removed), so a boat moves across and down by the same share.
+    public static func boatStep(for size: CGSize, overlap: CGFloat) -> CGSize {
+        let shows = 1 - shareEachWay(hiding: overlap)
+        return CGSize(width: (size.width * shows).rounded(), height: (size.height * shows).rounded())
+    }
+
+    /// The least step of a boat stack that does not fit its room: a title bar's height.
+    public static let leastBoatStep: CGFloat = 28
+
+    /// `step` made smaller when `count` boats of `boat` size do not fit in `inner` with it (the
+    /// owner's report of 5 December 2026: on a laptop the boats jumped and did not settle). The
+    /// boats keep their size and lie further over one another, down to `leastBoatStep`; only a
+    /// stack that does not fit even then gets smaller boats (`stack(count:in:step:stack:)`).
+    /// Before, the step stayed and the boats got shorter, and an app that did not take the
+    /// shorter size was placed again and again.
+    public static func fitting(_ step: CGSize, boat: CGSize, count: Int, in inner: CGRect) -> CGSize {
+        guard count > 1 else { return step }
+        let steps = CGFloat(count - 1)
+        func fit(_ length: CGFloat, room: CGFloat, size: CGFloat) -> CGFloat {
+            let most = ((room - size) / steps).rounded(.down)
+            return length > most ? max(most, min(length, leastBoatStep)) : length
+        }
+        return CGSize(width: fit(step.width, room: inner.width, size: boat.width),
+                      height: fit(step.height, room: inner.height, size: boat.height))
+    }
 
     /// `hull` is the main window's size and `satellite` the size of every window round it.
     /// `overlap` is how much of a corner window lies over the hull, `aroundShare` the largest a
     /// window round the hull can be as a share of it (UI: Cover and Size), and `step` how far out
-    /// each round goes (the zone's spacing). `stackInset` is how far the hulls of a diagonal stack
-    /// step across in all (0 for one hull or a straight stack): the hull's top right and bottom
-    /// left corners are then empty by that much, so the windows at those two corners move in by
-    /// it and lie over a main window by the same share as at the other corners (the owner's
-    /// report: in a diagonal stack the overlap looked smaller than its percentage).
+    /// each round goes (the zone's spacing). With several hulls, `hull` is the whole stack, and
+    /// every window round it goes round the whole stack (the owner's request of 6 December 2026:
+    /// the window at the top right went next to the front boat only). The windows at the stack's
+    /// top right and bottom left corners moved in by the stack's steps before, to lie over a
+    /// boat by the overlap share (an earlier report: in a diagonal stack the overlap looked
+    /// smaller than its percentage); that was removed.
     public static func star(hull: CGSize, satellite: CGSize, count: Int, in area: CGRect,
                             gap: CGFloat = margin, places cycle: [StarPlace] = places(hulls: 1),
                             screen: CGSize? = nil, overlap: CGFloat = WindowLayout.overlap,
-                            aroundShare: CGFloat = WindowLayout.satelliteShare, step: CGSize = WindowLayout.step,
-                            stackInset: CGFloat = 0) -> Star {
+                            aroundShare: CGFloat = WindowLayout.satelliteShare, step: CGSize = WindowLayout.step) -> Star {
         // Every window keeps its own size (the owner's request of 2 December 2026: "just keep
         // sizes consistent"; T3 Code and Calendar, both Medium, came out at two sizes). Before,
         // a window round the hull was at most `aroundShare` of the hull, and a star that did not
@@ -95,8 +138,7 @@ extension WindowLayout {
         _ = (aroundShare, screen)
         let inner = area.insetBy(dx: gap, dy: gap)
         let built = build(hull: hull, satellite: satellite, count: count, scale: 1, cycle: cycle,
-                          keepHull: true, overlap: CGSize(width: overlap, height: overlap), step: step,
-                          stackInset: stackInset)
+                          keepHull: true, overlap: CGSize(width: overlap, height: overlap), step: step)
         // A star that does not fit keeps its sizes and slides its windows towards the hull: each
         // window's distance from the hull's middle gets the same share smaller, across and down,
         // until all fit. So a window that was further out stays further out, and shows that part.
@@ -141,7 +183,7 @@ extension WindowLayout {
 
     private static func build(hull: CGSize, satellite: CGSize, count: Int, scale: CGFloat,
                               cycle: [StarPlace], keepHull: Bool, overlap: CGSize, step: CGSize,
-                              aroundScale: CGFloat = 1, stackInset: CGFloat = 0) -> Built {
+                              aroundScale: CGFloat = 1) -> Built {
         // On a laptop the hull keeps its size (the user's request: T3 Code bigger). Only the
         // windows round it get smaller, then are pulled onto the screen and can be hidden. On a
         // larger screen the whole star gets smaller, so every window keeps a part in view.
@@ -166,8 +208,8 @@ extension WindowLayout {
             let frame: CGRect
             switch place {
             case .topLeft: frame = CGRect(x: left, y: top, width: w, height: h)
-            case .topRight: frame = CGRect(x: right - stackInset, y: top, width: w, height: h)
-            case .bottomLeft: frame = CGRect(x: left + stackInset, y: bottom, width: w, height: h)
+            case .topRight: frame = CGRect(x: right, y: top, width: w, height: h)
+            case .bottomLeft: frame = CGRect(x: left, y: bottom, width: w, height: h)
             case .bottomRight: frame = CGRect(x: right, y: bottom, width: w, height: h)
             case .left: frame = CGRect(x: left - further, y: hullFrame.midY - h / 2 + out.height, width: w, height: h)
             case .right: frame = CGRect(x: right + further, y: hullFrame.midY - h / 2 + out.height, width: w, height: h)
@@ -178,23 +220,21 @@ extension WindowLayout {
         return Built(hull: hullFrame, satellites: frames, places: places)
     }
 
-    /// The room for `count` hulls of `size` stacked from top to bottom, each a step down from
-    /// the last.
-    public static func stackSize(of size: CGSize, count: Int, step: CGSize = WindowLayout.step,
-                                 stack: BoatStack = .straightDown) -> CGSize {
+    /// The room for `count` hulls of `size` stacked from top to bottom, each a step down and to
+    /// the right from the last.
+    public static func stackSize(of size: CGSize, count: Int, step: CGSize = WindowLayout.step) -> CGSize {
         let steps = CGFloat(max(0, count - 1))
-        let across = stack == .diagonal ? steps * step.width : 0
-        return CGSize(width: size.width + across, height: size.height + steps * step.height)
+        return CGSize(width: size.width + steps * step.width, height: size.height + steps * step.height)
     }
 
-    /// The hulls' places in `block` (the star's hull): one size, straight down from one another a
-    /// step at a time (the user's choice over a diagonal). The arranger puts the hull at the back
-    /// at the top and each one further in front a step lower, so every hull shows its top strip.
-    public static func stack(count: Int, in block: CGRect, step: CGSize = WindowLayout.step,
-                             stack: BoatStack = .straightDown) -> [Slot] {
+    /// The hulls' places in `block` (the star's hull): one size, each a step down and to the
+    /// right from the last (a straight stack was removed at the owner's request of 6 December
+    /// 2026). Slot 0 is at the top left; the planner puts the first boat at the top or at the
+    /// bottom (`MainAndAround.firstBoat`).
+    public static func stack(count: Int, in block: CGRect, step: CGSize = WindowLayout.step) -> [Slot] {
         guard count > 0 else { return [] }
         let steps = CGFloat(count - 1)
-        let across = stack == .diagonal ? step.width : 0
+        let across = step.width
         // The star can make the block smaller to fit. The steps stay, and the hulls get smaller.
         let size = CGSize(width: max(1, block.width - steps * across), height: max(1, block.height - steps * step.height))
         return (0..<count).map { k in

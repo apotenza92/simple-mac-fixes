@@ -19,10 +19,11 @@ final class MenuBarIconSetting: ObservableObject {
     }
 }
 
-/// The menu holds Arrange Windows, Maximize All Windows, the open apps, Settings and Quit; every
-/// other setting is in the Settings window. Each open app has a submenu with its size and its
-/// zone (the owner's request of 2 December 2026: a size for the app in use with no visit to the
-/// Zones window), made each time the menu opens, the app in use first.
+/// The menu holds Arrange Windows, Maximize All Windows, Settings and Quit, then the open apps;
+/// every other setting is in the Settings window. Each open app has a submenu with its size and
+/// its zone (the owner's request of 2 December 2026: a size for an app with no visit to the zone
+/// editor), made each time the menu opens. The apps are by name, under the buttons (the owner's
+/// request of 4 December 2026: the app in use first, above Settings and Quit, was hard to use).
 @MainActor
 final class MenuBarController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -45,11 +46,13 @@ final class MenuBarController: NSObject {
         self.maximizeAllWindows = maximizeAllWindows
         super.init()
         let menu = NSMenu()
-        menu.addItem(action("Arrange Windows", #selector(arrange), key: ""))
+        let arrangeItem = action("Arrange Windows", #selector(arrange), key: "a")
+        // Shows the shortcut that works in every app (`GlobalHotKey`).
+        arrangeItem.keyEquivalentModifierMask = [.control, .option, .shift, .command]
+        menu.addItem(arrangeItem)
         menu.addItem(action("Maximize All Windows", #selector(maximizeAll), key: ""))
         menu.addItem(.separator())
         menu.addItem(action("Settings…", #selector(showSettings), key: ","))
-        menu.addItem(.separator())
         menu.addItem(action("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
         menu.delegate = self
         statusItem.menu = menu
@@ -84,39 +87,56 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func info(for app: NSRunningApplication, id: String) -> AppInfo {
-        if let known = infos[id] { return known }
+    private func info(for app: OpenApp) -> AppInfo {
+        if let known = infos[app.id] { return known }
         if browsers.map({ Date().timeIntervalSince($0.read) > 300 }) ?? true {
             browsers = (Date(), WindowArranger.browsers())
         }
-        let info = AppInfo(bundleURL: app.bundleURL, bundleIdentifier: id, browsers: browsers?.ids ?? [])
-        infos[id] = info
+        let info = AppInfo(bundleURL: app.url, bundleIdentifier: app.id, browsers: browsers?.ids ?? [])
+        infos[app.id] = info
         return info
     }
 
-    /// The open apps that show in the Dock, the app in use first, then by name.
-    private func openApps() -> [NSRunningApplication] {
-        let own = Bundle.main.bundleIdentifier
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != nil && $0.bundleIdentifier != own
-        }
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        return apps.sorted { first, second in
-            if (first.processIdentifier == front) != (second.processIdentifier == front) {
-                return first.processIdentifier == front
-            }
-            return (first.localizedName ?? "").localizedCaseInsensitiveCompare(second.localizedName ?? "") == .orderedAscending
-        }
+    /// One open app.
+    private struct OpenApp {
+        let id: String
+        let name: String
+        let url: URL?
+        let icon: NSImage?
     }
 
-    private func appItem(_ app: NSRunningApplication, id: String, setup: ArrangeSetup, model: ZoneEditorModel) -> NSMenuItem {
-        let info = info(for: app, id: id)
+    /// The open apps that show in the Dock, once each, by name.
+    private func openApps() -> [OpenApp] {
+        let own = Bundle.main.bundleIdentifier
+        var apps: [String: OpenApp] = [:]
+        for app in NSWorkspace.shared.runningApplications
+        where app.activationPolicy == .regular && !app.isTerminated && app.bundleIdentifier != own {
+            guard let id = app.bundleIdentifier, apps[id.lowercased()] == nil else { continue }
+            apps[id.lowercased()] = OpenApp(id: id, name: Self.plain(app.localizedName ?? id), url: app.bundleURL, icon: app.icon)
+        }
+        return apps.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The name without invisible marks: WhatsApp's starts with a left-to-right mark, which
+    /// sorted it last.
+    private static func plain(_ name: String) -> String {
+        String(String.UnicodeScalarView(name.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+    }
+
+    private func appItem(_ app: OpenApp, setup: ArrangeSetup, model: ZoneEditorModel) -> NSMenuItem {
+        let id = app.id
+        let info = info(for: app)
         let zone = AppZones.zone(for: info, in: setup)
         let size = model.shownSize(of: id, in: zone, info: info)
-        let item = NSMenuItem(title: app.localizedName ?? id, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: app.name, action: nil, keyEquivalent: "")
         if let icon = app.icon?.copy() as? NSImage {
             icon.size = NSSize(width: 16, height: 16)
             item.image = icon
+            // macOS 27 hides menu item images unless an item asks to show its own
+            // (`preferredImageVisibility` = visible). Set by name, so older SDKs build it too.
+            if item.responds(to: NSSelectorFromString("setPreferredImageVisibility:")) {
+                item.setValue(1, forKey: "preferredImageVisibility")
+            }
         }
         let menu = NSMenu()
         menu.addItem(.sectionHeader(title: "Size"))
@@ -126,6 +146,11 @@ final class MenuBarController: NSObject {
             entry.state = choice == size ? .on : .off
             menu.addItem(entry)
         }
+        // Width and height swapped, for a tall window (the owner's request: in place of a Tall size).
+        let flip = action("Flip Width and Height", #selector(chooseFlipped(_:)), key: "")
+        flip.representedObject = Choice(app: id, info: info)
+        flip.state = model.shownFlipped(of: id, in: zone, info: info) ? .on : .off
+        menu.addItem(flip)
         menu.addItem(.sectionHeader(title: "Zone"))
         for choice in setup.zones {
             let entry = action(choice.name, #selector(chooseZone(_:)), key: "")
@@ -155,6 +180,11 @@ final class MenuBarController: NSObject {
         features.chooseSize(size, forApp: choice.app, info: choice.info)
     }
 
+    @objc private func chooseFlipped(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? Choice else { return }
+        features.chooseFlipped(sender.state != .on, forApp: choice.app, info: choice.info)
+    }
+
     @objc private func chooseRole(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? Choice, let role = choice.role else { return }
         features.chooseRole(role, forApp: choice.app, info: choice.info)
@@ -172,23 +202,17 @@ final class MenuBarController: NSObject {
 }
 
 extension MenuBarController: NSMenuDelegate {
-    /// The open apps go after the first separator, each with its size and its zone as they are now.
+    /// The open apps go at the end, under the buttons, each with its size and its zone as they are now.
     func menuNeedsUpdate(_ menu: NSMenu) {
         appItems.forEach(menu.removeItem)
         let setup = features.arrangeSetup
         let model = ZoneEditorModel(setup: setup, selectedID: nil)
-        var seen = Set<String>()
-        var items: [NSMenuItem] = []
-        for app in openApps() {
-            guard let id = app.bundleIdentifier, seen.insert(id.lowercased()).inserted else { continue }
-            items.append(appItem(app, id: id, setup: setup, model: model))
-        }
+        var items = openApps().map { appItem($0, setup: setup, model: model) }
         if !items.isEmpty {
             items.insert(.sectionHeader(title: "Open Apps"), at: 0)
-            items.append(.separator())
+            items.insert(.separator(), at: 0)
         }
-        let start = (menu.items.firstIndex { $0.isSeparatorItem } ?? menu.numberOfItems - 1) + 1
-        for (offset, item) in items.enumerated() { menu.insertItem(item, at: start + offset) }
+        items.forEach(menu.addItem)
         appItems = items
     }
 }

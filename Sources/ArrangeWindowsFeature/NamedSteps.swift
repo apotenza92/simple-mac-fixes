@@ -49,10 +49,11 @@ public struct NamedSteps: Equatable, Sendable {
                           fallback: percents.firstIndex(of: value) ?? 0)
     }
 
-    /// Overlap (`MainAndAround.overlap`, stored as Cover): the share of each around window that
-    /// lies over the main window, 0% to 100%. The default is 70% (`WindowLayout.overlap`). The owner
-    /// found named steps ("Most") not clear and asked for numbers.
-    public static let cover = percentages(from: 0, to: 100, fallback: 70)
+    /// Every Overlap menu (`MainAndAround.overlap`, stored as Cover; Boat overlap; Diagonal
+    /// overlap): the share of the window behind that the window in front hides, 0% to 100%
+    /// (`WindowLayout.shareEachWay`). The fallback is the oars' default, 50% (`WindowLayout.overlap`).
+    /// The owner found named steps ("Most") not clear and asked for numbers.
+    public static let cover = percentages(from: 0, to: 100, fallback: 50)
 
     /// Size (`MainAndAround.aroundShare`): the largest an around window can be, as a share of the
     /// main window, 5% to 100%. The default is 75%.

@@ -31,15 +31,18 @@ public struct PlanApp: Sendable, Equatable {
     }
 
     /// The app's facts on a screen whose usable area has the size `screen`. Its role is the one
-    /// listed for it, else main when its own shape is a document's.
+    /// listed for it, else the one chosen for other apps (`ArrangeSetup.otherAppsRole`), else main
+    /// when its own shape is a document's.
     public init(info: AppInfo, zones: AppZones, screen: CGSize) {
         let listing = zones.listing(for: info)
         let zone = zones.setup.zones[listing?.zone ?? zones.zoneIndex(for: info)]
-        let isMain = listing?.app.role.map { $0 == .main } ?? (AppProfiles.shape(for: info) == .document)
+        let role = listing.map { $0.app.role } ?? zones.setup.otherAppsRole
+        let isMain = role.map { $0 == .main } ?? (AppProfiles.shape(for: info) == .document)
         self.init(zone: zone.id,
-                  size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, chosen: listing?.app.size, screen: screen),
+                  size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, chosen: listing?.app.size,
+                                            flipped: listing?.app.flipped, screen: screen),
                   rank: listing?.rank,
-                  neverHull: AppProfiles.isNeverHull(info) || listing?.app.role == .around,
+                  neverHull: AppProfiles.isNeverHull(info) || role == .around,
                   least: AppProfiles.leastSize(for: info), isHull: isMain,
                   mainRank: isMain ? listing?.rank : nil)
     }
@@ -125,6 +128,16 @@ public enum ArrangePlanner {
         /// here (moving windows does not change the order front to back), unless it is the last
         /// zone of the setup and an earlier group was raised.
         public let raiseGroups: [RaiseGroup]
+        /// Every zone's windows, back to front, as they are after the arrange, zone by zone from
+        /// the back zone to the front zone. A group in `raiseGroups` has this order; a group that
+        /// is not raised has it already. The Zones tab's preview draws its windows in this order.
+        public var stacks: [RaiseGroup] = []
+
+        public init(targets: [Target], raiseGroups: [RaiseGroup], stacks: [RaiseGroup] = []) {
+            self.targets = targets
+            self.raiseGroups = raiseGroups
+            self.stacks = stacks
+        }
     }
 
     private struct Placed {
@@ -149,21 +162,22 @@ public enum ArrangePlanner {
     /// whose zone the setup does not have goes to the zone that takes every other app.
     /// `front` is the id of the entry for the window in use, if it is one of them: its zone comes
     /// in front of the other zones (the owner's request). With none, the last zone of the setup does.
+    /// It never changes a window's place: the lists' order alone sets the places, in every zone
+    /// (the owner's request of 5 December 2026, so that an arrange from another app moves nothing).
+    /// `kind` is the screen's kind (`ScreenKind`); with none, a screen of this size that is not
+    /// a laptop's own screen.
     public static func plan(entries: [PlanEntry], area: CGRect, gap: CGFloat, screen: CGSize? = nil,
-                            setup: ArrangeSetup = .standard, front: Int? = nil) -> Plan {
+                            kind: ScreenKind? = nil, setup: ArrangeSetup = .standard, front: Int? = nil) -> Plan {
         let screen = screen ?? area.size
+        let kind = kind ?? ScreenKind(size: screen, isBuiltIn: false)
         let zones = setup.zones
         guard !zones.isEmpty else { return Plan(targets: [], raiseGroups: []) }
         var indexOf: [Zone.ID: Int] = [:]
         for (index, zone) in zones.enumerated() where indexOf[zone.id] == nil { indexOf[zone.id] = index }
         let catchAll = zones.firstIndex { $0.takes.contains(.other) } ?? zones.count - 1
-        // The window in use takes the first place of its zone for this arrange only (the owner's
-        // request): first in its list's order, and the first boat when it is a boat. Nothing is saved.
-        var entries = entries
-        if let front, let index = entries.firstIndex(where: { $0.id == front }) {
-            entries[index].app.rank = -1
-            if entries[index].app.isHull || entries[index].app.mainRank != nil { entries[index].app.mainRank = -1 }
-        }
+        // The window in use took the first place of its zone before (Boat 1 or Oar 1); on a laptop
+        // the two boats then changed places with each arrange from the other one (the owner's
+        // report of 5 December 2026), so the lists' order alone sets the places now.
         var byZone = Array(repeating: [PlanEntry](), count: zones.count)
         for entry in entries { byZone[indexOf[entry.app.zone] ?? catchAll].append(entry) }
         var placed: [Placed] = []
@@ -174,7 +188,7 @@ public enum ArrangePlanner {
             guard !group.isEmpty else { continue }
             let room = zone.room.rect(in: area)
             // A kind of display can have its own Boat and oars settings (`Zone.screens`).
-            if let values = zone.values(on: ScreenKind(area: area.size)) {
+            if let values = zone.values(on: kind) {
                 let result = planMainAndAround(group, zone: index, anchor: zone.anchor, values: values,
                                                step: zone.spacing.step, room: room,
                                                wholeScreen: zone.room == .wholeScreen, gap: gap, screen: screen)
@@ -213,7 +227,10 @@ public enum ArrangePlanner {
             raisedAny = true
             raiseGroups.append(Plan.RaiseGroup(zone: zones[index].id, ids: windows.map(\.id)))
         }
-        return Plan(targets: targets, raiseGroups: raiseGroups)
+        let stacks = order.compactMap { index -> Plan.RaiseGroup? in
+            raiseOrder[index].isEmpty ? nil : Plan.RaiseGroup(zone: zones[index].id, ids: raiseOrder[index].map(\.id))
+        }
+        return Plan(targets: targets, raiseGroups: raiseGroups, stacks: stacks)
     }
 
     /// A zone of places: steps into the corner, a diamond or a diagonal.
@@ -272,7 +289,9 @@ public enum ArrangePlanner {
                                           gap: CGFloat, screen: CGSize)
         -> (placed: [Placed], raise: [PlanEntry]) {
         let room = zoneRoom
-        let overlap = CGFloat(values.overlap)
+        // Overlap is the share of an oar's area that the boat hides: at a corner, the square root
+        // of it each way (`shareEachWay`).
+        let overlap = WindowLayout.shareEachWay(hiding: CGFloat(values.overlap))
         // Every window keeps its own size, so the saved Size (`MainAndAround.aroundShare`) is not used.
         let aroundShare: CGFloat = 1
         let inner = room.insetBy(dx: gap, dy: gap)
@@ -361,12 +380,15 @@ public enum ArrangePlanner {
             // The star keeps room only for the places that windows fill (room for empty
             // places made the whole star smaller).
             let cycle = WindowLayout.places(hulls: hulls.count, start: values.start, direction: values.direction)
-            var star = WindowLayout.star(hull: WindowLayout.stackSize(of: hullSize, count: hulls.count, step: step,
-                                                                                 stack: values.stack),
+            // Each boat lies Boat overlap over the one before it, so the rest of it shows.
+            // A stack that does not fit the room takes smaller steps, so every boat keeps its size.
+            let boatStep = WindowLayout.fitting(
+                WindowLayout.boatStep(for: hullSize, overlap: CGFloat(values.boatOverlap)),
+                boat: hullSize, count: hulls.count, in: middleArea.insetBy(dx: gap, dy: gap))
+            var star = WindowLayout.star(hull: WindowLayout.stackSize(of: hullSize, count: hulls.count, step: boatStep),
                                          satellite: satellite, count: others.count, in: middleArea,
                                          gap: gap, places: cycle, screen: screen, overlap: overlap,
-                                         aroundShare: aroundShare, step: step,
-                                         stackInset: values.stack == .diagonal ? CGFloat(max(0, hulls.count - 1)) * step.width : 0)
+                                         aroundShare: aroundShare, step: step)
             star = wholeScreen && used == 1
                 ? placed(star, at: anchor, in: middleArea, gap: gap)
                 : moved(star, towards: anchor, in: middleArea.insetBy(dx: gap, dy: gap))
@@ -391,8 +413,8 @@ public enum ArrangePlanner {
             // A staircase: the first listed main app (T3 Code) is the primary hull, in front and in
             // full. With the first boat at the top (the owner's request, the default), each next
             // one is a step lower, behind it, so its bottom strip shows; at the bottom, each next
-            // one is a step higher, behind it, so its top strip shows. Diagonal steps right too.
-            let stack = WindowLayout.stack(count: hulls.count, in: star.hull, step: step, stack: values.stack)
+            // one is a step higher, behind it, so its top strip shows. Each step goes right too.
+            let stack = WindowLayout.stack(count: hulls.count, in: star.hull, step: boatStep)
             let backFirst = hulls.sorted {
                 let a = entries[$0].app.mainRank ?? .max, b = entries[$1].app.mainRank ?? .max
                 return a != b ? a > b : entries[$0].depth > entries[$1].depth
@@ -400,12 +422,17 @@ public enum ArrangePlanner {
             // The last of the back-first stack is in front: main window 1. Stack slot 0 is the top.
             for (position, index) in backFirst.enumerated() {
                 let slot = values.firstBoat == .top ? backFirst.count - 1 - position : position
-                // The corner that shows: the front boat's top left; a boat behind shows its bottom
-                // strip when the first boat is at the top (its right end in a diagonal stack).
+                // The corner that shows: the front boat's top left; a boat behind shows its top
+                // right when the first boat is at the top, so the tops of the boats step down
+                // and to the right (the owner's report of 6 December 2026: System Settings, a
+                // smaller boat against the bottom right, sat low, and the boat behind it showed
+                // in its place at the top).
                 let isFront = position == backFirst.count - 1
                 let corner: WindowLayout.Corner = isFront || values.firstBoat == .bottom
-                    ? .topLeft : (values.stack == .diagonal ? .bottomRight : .bottomLeft)
-                targets.append(Placed(id: entries[index].id, frame: ownSize(sizes[index], in: stack[slot].frame, at: .topLeft),
+                    ? .topLeft : .topRight
+                // A smaller boat lies against the corner that shows, so a larger boat in front
+                // does not hide all of it.
+                targets.append(Placed(id: entries[index].id, frame: ownSize(sizes[index], in: stack[slot].frame, at: corner),
                                       corner: corner, zone: zone,
                                       role: .main, order: backFirst.count - 1 - position, middle: middle))
             }

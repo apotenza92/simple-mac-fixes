@@ -159,6 +159,23 @@ final class KeptSizeStoreTests: XCTestCase {
         XCTAssertNotNil(after)
         XCTAssertGreaterThanOrEqual(after ?? 0, kept.height - 0.01)
     }
+
+    func testAMuchSmallerSideIsFixedForEveryAskedSize() {
+        // System Settings keeps a width of 740 at every size: one entry much narrower than asked
+        // makes that width count for every size asked, and its height stays free.
+        let store = KeptSizeStore(defaults: defaults)
+        let settings = "com.apple.systempreferences"
+        store.remember(CGSize(width: 740, height: 761), app: settings, asked: CGSize(width: 1046, height: 761))
+        // A larger side (a smallest size) and a side a little smaller (rounding) are not fixed.
+        store.remember(kept, app: whatsApp, asked: asked)
+        store.remember(CGSize(width: 900, height: 591), app: "com.apple.finder", asked: CGSize(width: 900, height: 624))
+        let fixed = store.fixedSides()
+        XCTAssertEqual(fixed, [settings: CGSize(width: 740, height: 0)])
+        XCTAssertEqual(KeptSizeStore.kept(asked: CGSize(width: 589, height: 810), learnt: nil, fixed: fixed[settings]),
+                       CGSize(width: 740, height: 810))
+        XCTAssertNil(KeptSizeStore.kept(asked: asked, learnt: nil, fixed: nil))
+        XCTAssertEqual(KeptSizeStore.kept(asked: asked, learnt: kept, fixed: nil), kept)
+    }
 }
 
 private final class ClockBox: @unchecked Sendable {

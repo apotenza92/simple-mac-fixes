@@ -59,8 +59,8 @@ extension ZoneWindowSize {
     ///   1.25, 1.38, 1.47, 1.54 and 1.6. Every screen uses those shapes.
     /// On that screen: 819 × 655, 1050 × 763, 1280 × 872, 1510 × 980, 1741 × 1089. Medium stays
     /// where the owner put it (50%), and the ends are close to the chat and browser rules that
-    /// Extra small and Extra large were. Tall is not a step of the five: it is the tall list's own
-    /// rule, thin and tall, for Reminders and to-do apps.
+    /// Extra small and Extra large were. A tall window takes one of the five with its width and
+    /// height swapped (`ZoneApp.flipped`).
     public var rule: SizeRule {
         guard let step = Self.steps.firstIndex(of: self) else { return AppShape.tallList.rule }
         let t = CGFloat(step) / CGFloat(Self.steps.count - 1)
@@ -75,8 +75,8 @@ extension ZoneWindowSize {
                         ratios: ratio...ratio)
     }
 
-    /// The five sizes that go up in step, Extra small to Extra large (all but Tall).
-    public static let steps: [ZoneWindowSize] = [.extraSmall, .small, .medium, .large, .extraLarge]
+    /// The five sizes that go up in step, Extra small to Extra large.
+    public static let steps: [ZoneWindowSize] = allCases
 
     /// The size nearest to an app shape: the size that the menu of an app's row shows when the
     /// person chose no size for the app.
@@ -85,13 +85,13 @@ extension ZoneWindowSize {
         case .chat: self = .extraSmall
         case .threePanes, .player, .document: self = .medium
         case .browser: self = .large
-        case .tallList: self = .tall
+        case .tallList: self = .small
         }
     }
 
     /// The template nearest to an app shape that an earlier version saved (its raw value), so an
-    /// old choice still gives about the same size. A tall list becomes Tall. An unknown value is
-    /// ignored and gives nil, the app's own size.
+    /// old choice still gives about the same size. A tall list becomes Small (`ZoneApp` swaps its
+    /// width and height). An unknown value is ignored and gives nil, the app's own size.
     init?(legacyShape raw: String) {
         guard let shape = AppShape(rawValue: raw) else { return nil }
         self.init(nearest: shape)
@@ -178,17 +178,38 @@ public enum AppProfiles {
 
     /// The size that an app gets when the person chose none, as the size menu names it. Only
     /// the sizes that the owner asked for (2 December 2026: "default small for any apps I haven't
-    /// specifically given a preference for"): the app's own (`knownSizes`), Large for a browser
-    /// (Ardia), and Tall for a tall list (Reminders, an earlier request). Nil for every other
-    /// app, also one with a shape (chat, three panes, player, document: Extra small and Medium
-    /// before): it takes the size for other apps, Small unless the person chose another.
+    /// specifically given a preference for"): the app's own (`knownSizes`) and Large for a
+    /// browser (Ardia). Nil for every other app, also one with a shape (chat, three panes, player,
+    /// document: Extra small and Medium before; a tall list had Tall): it takes the size for other
+    /// apps, Small unless the person chose another.
     public static func usualSize(for app: AppInfo) -> ZoneWindowSize? {
         if let id = app.bundleIdentifier, let size = AppProfiles.match(id, in: knownSizes) { return size }
-        switch shape(for: app) {
-        case .browser: return .large
-        case .tallList: return .tall
-        default: return nil
+        return shape(for: app) == .browser ? .large : nil
+    }
+
+    /// A size on its side: the five sizes with the width and the height swapped. When the largest
+    /// of them is higher than the screen, the five heights go up in equal steps from the smallest
+    /// (or the screen's height) to the screen's height, so each size is still another height
+    /// (the owner's report of 6 December 2026: on the laptop Medium, Large and Extra large were
+    /// all as high as the screen, and the choice changed nothing). Each keeps its shape, so a
+    /// lower window is also narrower. The app's least width is applied after this (`size`).
+    public static func flippedSize(_ step: ZoneWindowSize, screen: CGSize) -> CGSize {
+        let size = step.rule.size(on: screen)
+        let steps = ZoneWindowSize.steps
+        guard let index = steps.firstIndex(of: step), let first = steps.first, let last = steps.last,
+              last.rule.size(on: screen).width > screen.height else {
+            return CGSize(width: size.height, height: size.width)
         }
+        let lowest = min(first.rule.size(on: screen).width, screen.height)
+        let height = (lowest + (screen.height - lowest) * CGFloat(index) / CGFloat(steps.count - 1)).rounded()
+        return CGSize(width: (size.height * height / size.width).rounded(), height: height)
+    }
+
+    /// Whether an app's size is tall when the person chose nothing: a tall list (Reminders, an
+    /// earlier request; it had the Tall size before) takes its size with the width and the
+    /// height swapped.
+    public static func usualFlipped(for app: AppInfo) -> Bool {
+        shape(for: app) == .tallList
     }
 
     /// Apps with a size that the owner chose: Mail Medium (Large for a short time before) and
@@ -222,8 +243,16 @@ public enum AppProfiles {
     /// The window size for an app in a zone on a screen (`SizeRule`). An app with a measured
     /// width for every pane (`paneWidths`) takes that width when its size comes near it, so a
     /// side panel shows rather than hides just below it.
+    /// With `flipped` (nil: the app's own, `usualFlipped`), see `flippedSize`.
     public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, chosen: ZoneWindowSize? = nil,
-                            screen: CGSize = referenceArea) -> CGSize {
+                            flipped: Bool? = nil, screen: CGSize = referenceArea) -> CGSize {
+        if flipped ?? usualFlipped(for: app) {
+            let least = app.bundleIdentifier.map { id in
+                [compactWidths, leastWidths].compactMap { AppProfiles.match(id, in: $0) }.max() ?? 0
+            } ?? 0
+            let size = flippedSize(chosen ?? usualSize(for: app) ?? otherAppsSize, screen: screen)
+            return CGSize(width: min(max(size.width, least), screen.width), height: size.height)
+        }
         let rule = rule(for: app, otherAppsSize: otherAppsSize, size: chosen)
         var size = rule.size(on: screen)
         if let id = app.bundleIdentifier, let pane = AppProfiles.match(id, in: paneWidths),

@@ -12,7 +12,7 @@ public final class FitDockFeature {
     /// points: every 16 from 16 to 128 (measured on the user's Mac). Never a value between them.
     public static let tileSizes: [CGFloat] = Array(stride(from: CGFloat(16), through: 128, by: 16))
     /// The Dock's size slider runs from 16 to 128 points.
-    static let tileRange: ClosedRange<CGFloat> = 16...128
+    public static let tileRange: ClosedRange<CGFloat> = 16...128
 
     private static let savedKey = "fitDock.savedDockSettings"
     private let defaults: UserDefaults
@@ -24,11 +24,22 @@ public final class FitDockFeature {
 
     /// The magnification of a new install: twice the Dock's size (the user's request).
     public static let standardMagnification = 2.0
+    /// The default smallest size (the user's request of 6 December 2026: a minimum, 48 by default).
+    public static let standardMinimumTileSize: CGFloat = 48
 
     /// How many times the Dock's size an icon grows to under the pointer; 1 turns magnification
     /// off. Nil leaves the Dock's own magnification alone.
     public var magnification: Double? {
         didSet { if isRunning, magnification != oldValue { applyMagnification() } }
+    }
+
+    /// The smallest size this gives the Dock, in points: one of `tileSizes` (the user's request
+    /// of 6 December 2026: a laptop's 32 was too small). The Dock still fits the screen above it.
+    public var minimumTileSize: CGFloat = FitDockFeature.standardMinimumTileSize {
+        didSet {
+            guard isRunning, minimumTileSize != oldValue else { return }
+            MainActor.assumeIsolated { fit() }
+        }
     }
 
     public var isRunning: Bool { observer != nil }
@@ -50,7 +61,7 @@ public final class FitDockFeature {
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fit() }
+            MainActor.assumeIsolated { self?.fit(onlyForNewDisplays: true) }
         }
         // Started from the app's controller, on the main thread.
         MainActor.assumeIsolated { fit() }
@@ -67,8 +78,16 @@ public final class FitDockFeature {
     /// this last set one is theirs, and stays.
     public func restore() {
         guard let saved = defaults.dictionary(forKey: Self.savedKey) else { return }
-        let changedByPerson = lastSet.flatMap { set in Dock.tileSize().map { abs($0 - set) > 0.5 } } ?? false
-        if !changedByPerson, let size = saved["tilesize"] as? Double { Dock.setTileSize(CGFloat(size)) }
+        let changedByPerson = sizedByPerson
+            || (lastSet.flatMap { set in Dock.tileSize().map { abs($0 - set) > 0.5 } } ?? false)
+        settling?.cancel()
+        settling = nil
+        if !changedByPerson, let size = saved["tilesize"] as? Double, Dock.tileSize().map({ abs($0 - size) > 0.5 }) ?? true {
+            // It runs as the app quits, so it waits here for the second step.
+            Dock.setTileSizeNear(CGFloat(size))
+            Thread.sleep(forTimeInterval: Dock.settleTime)
+            Dock.setTileSize(CGFloat(size))
+        }
         let magnificationChangedByPerson = lastMagnification.map { $0 != Self.dockMagnification() } ?? false
         if !magnificationChangedByPerson, let on = saved["magnification"] as? Bool {
             if let size = saved["largesize"] as? Double { Dock.setMagnifiedSize(CGFloat(size)) }
@@ -82,11 +101,47 @@ public final class FitDockFeature {
     /// The size this last set, to tell a change the person made to the Dock from its own.
     private var lastSet: CGFloat?
 
-    @MainActor private func fit() {
+    /// The person changed the Dock's size since this last set it. Each later size is theirs too,
+    /// also a change back to the size that this set: with only the test against `lastSet`, a
+    /// change from 48 to 96 and back to 48 kept 96 as their size, and a quit put 96 back.
+    private var sizedByPerson = false
+
+    /// The second step of a size change, while it waits (see `setTileSize(_:)`).
+    private var settling: DispatchWorkItem?
+
+    /// Sets the Dock's size so that macOS takes it too. With one `CoreDockSetTileSize`, the Dock
+    /// draws the new size but macOS often keeps the room of the size before for the Dock (its
+    /// usable area, which maximized windows and other apps use): on the user's laptop it kept 52
+    /// points for a Dock that took 75, after the Dock went from 32 to 48. A size 0.5 points off,
+    /// then the size itself 0.5 s later, gave the right room in 27 of 27 changes between 16 and
+    /// 80 (0.3 s also worked in 9 of 9). A Dock restart is not needed.
+    @MainActor private func setTileSize(_ size: CGFloat) {
+        settling?.cancel()
+        Dock.setTileSizeNear(size)
+        let work = DispatchWorkItem { [weak self] in
+            self?.settling = nil
+            Dock.setTileSize(size)
+        }
+        settling = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Dock.settleTime, execute: work)
+    }
+
+    /// The displays when this last fitted the Dock: their numbers and frames.
+    private var lastDisplays: [String]?
+
+    private static func displayID(of screen: NSScreen) -> UInt32 {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    @MainActor private func fit(onlyForNewDisplays: Bool = false) {
+        // The first step of a size change also tells of a display change. It is not the
+        // person's change, and the second step comes.
+        guard settling == nil else { return }
         // A Dock setting the person changed since this last set it becomes their own setting,
         // the one put back when this stops (the user's request: their own changes count).
-        if let lastSet, let size = Dock.tileSize(), abs(size - lastSet) > 0.5,
+        if let lastSet, let size = Dock.tileSize(), sizedByPerson || abs(size - lastSet) > 0.5,
            var saved = defaults.dictionary(forKey: Self.savedKey) {
+            sizedByPerson = true
             saved["tilesize"] = Double(size)
             defaults.set(saved, forKey: Self.savedKey)
         }
@@ -96,10 +151,18 @@ public final class FitDockFeature {
             saved["largesize"] = Dock.magnifiedSize().map(Double.init)
             defaults.set(saved, forKey: Self.savedKey)
         }
+        // The same notice comes when only the screens' usable area changes, as it does for
+        // each change to the Dock's own size, edge or auto-hide. Those are the person's (or
+        // another app's), and they stay until the displays change (the user's request).
+        let displays = NSScreen.screens.map { "\(Self.displayID(of: $0)) \(NSStringFromRect($0.frame))" }
+        if onlyForNewDisplays, displays == lastDisplays { return }
+        lastDisplays = displays
         guard let screen = NSScreen.screens.first else { return }
-        let size = Self.tileSize(forScreenHeight: screen.frame.height)
-        if let now = Dock.tileSize(), abs(now - size) > 0.5 { Dock.setTileSize(size) }
+        let size = Self.tileSize(forScreenHeight: screen.frame.height, isLaptop: Self.isBuiltIn(screen),
+                                 minimum: minimumTileSize)
+        if let now = Dock.tileSize(), abs(now - size) > 0.5 { setTileSize(size) }
         lastSet = size
+        sizedByPerson = false
         applyMagnification()
     }
 
@@ -161,10 +224,22 @@ public final class FitDockFeature {
     public static func currentTileSize() -> CGFloat? { Dock.tileSize() }
 
     /// About a thirtieth of the display's height (48 on the user's 1440-high screen), snapped
-    /// to the nearest standard size.
-    public static func tileSize(forScreenHeight height: CGFloat) -> CGFloat {
+    /// to the nearest standard size, and never less than `minimum`. A laptop's own screen gets
+    /// the minimum itself (the user's request of 6 December 2026: a laptop goes down to 16 when
+    /// the person picks 16), since a thirtieth of its height is 32.
+    public static func tileSize(forScreenHeight height: CGFloat, isLaptop: Bool = false,
+                                minimum: CGFloat = tileRange.lowerBound) -> CGFloat {
+        if isLaptop { return min(max(minimum, tileRange.lowerBound), tileRange.upperBound) }
         let wanted = height / 30
-        return tileSizes.min { abs($0 - wanted) < abs($1 - wanted) } ?? 48
+        let fitted = tileSizes.min { abs($0 - wanted) < abs($1 - wanted) } ?? 48
+        return min(max(fitted, minimum), tileRange.upperBound)
+    }
+
+    /// Whether this is a laptop's own screen.
+    static func isBuiltIn(_ screen: NSScreen) -> Bool {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return false }
+        return CGDisplayIsBuiltin(number.uint32Value) != 0
     }
 
     /// The Dock's own switches, in ApplicationServices.
@@ -196,6 +271,15 @@ public final class FitDockFeature {
 
         static func setTileSize(_ points: CGFloat) {
             setTile?(share(points))
+        }
+
+        /// The wait between the two steps of a size change (see `FitDockFeature.setTileSize`).
+        static let settleTime: TimeInterval = 0.5
+
+        /// The first step of a size change: 0.5 points from `points`, towards the middle of
+        /// the slider, so it is a change at 128 too.
+        static func setTileSizeNear(_ points: CGFloat) {
+            setTileSize(points < tileRange.upperBound ? points + 0.5 : points - 0.5)
         }
 
         static func magnification() -> Bool? { getMagnify?() }

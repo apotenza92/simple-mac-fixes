@@ -7,16 +7,20 @@ import SwiftUI
 /// The tabs along the top of Settings, as in the system's own apps. The toolbar sizes each
 /// tab to its label, so every label is one short word and the tabs come out evenly spaced.
 /// Each tab is wide, with two columns, so no tab gets tall (the user's request: the Windows
-/// tab was too tall); the six tabs were merged into four.
+/// tab was too tall). Every fix is on the tab of the thing it changes; there is no tab of
+/// general fixes (the user's request of 4 December 2026). Zones is the zone editor itself.
 enum SettingsTab: String, CaseIterable {
-    case general, windows, fixes, keyboard
+    case general, windows, zones, dock, keyboard, mouse, shortcuts
 
     var title: String {
         switch self {
         case .general: "General"
         case .windows: "Windows"
-        case .fixes: "Fixes"
+        case .zones: "Zones"
+        case .dock: "Dock"
         case .keyboard: "Keyboard"
+        case .mouse: "Mouse"
+        case .shortcuts: "Shortcuts"
         }
     }
 
@@ -24,10 +28,16 @@ enum SettingsTab: String, CaseIterable {
         switch self {
         case .general: "gearshape"
         case .windows: "macwindow.on.rectangle"
-        case .fixes: "wrench.and.screwdriver"
+        case .zones: "rectangle.3.group"
+        case .dock: "dock.rectangle"
         case .keyboard: "keyboard"
+        case .mouse: "computermouse"
+        case .shortcuts: "command"
         }
     }
+
+    /// Mouse has one column across the whole width; the zone editor has its own layout.
+    var isSingleColumn: Bool { self == .mouse }
 
     /// The fixes on this tab, in the catalog's order.
     var features: [Feature] { Feature.allCases.filter { $0.settingsTab == self } }
@@ -35,15 +45,17 @@ enum SettingsTab: String, CaseIterable {
 
 /// A group of fixes with a name, shown as one section.
 enum FixGroup: CaseIterable {
-    case maximize, spaces, dock, finder, mouse
+    case maximize, spaces, dockClicks, dockSize, finder, mouse, hyper
 
     var title: String {
         switch self {
         case .maximize: "Maximize"
         case .spaces: "Spaces"
-        case .dock: "Dock"
+        case .dockClicks: "Windows and folders"
+        case .dockSize: "Size and speed"
         case .finder: "Finder"
-        case .mouse: "Mouse"
+        case .mouse: "Scroll wheel"
+        case .hyper: "Hyper key"
         }
     }
 
@@ -52,9 +64,11 @@ enum FixGroup: CaseIterable {
         switch self {
         case .maximize: "How a window fills the screen from its green button or title bar."
         case .spaces: "Faster ways to move between your spaces."
-        case .dock: "How the Dock shows windows, folders and itself."
+        case .dockClicks: "What the Dock shows when you point at an app or click a folder."
+        case .dockSize: "How big the Dock is and how fast it comes and goes."
         case .finder: "Moving files with the keyboard."
-        case .mouse: "How a mouse scrolls."
+        case .mouse: "How a mouse wheel scrolls."
+        case .hyper: "One key for your own shortcuts."
         }
     }
 
@@ -69,14 +83,21 @@ extension Feature {
         case .mouseScrollReversal: .mouse
         case .greenButtonMaximize: .maximize
         case .instantSpaces, .desktopShortcuts: .spaces
-        case .dockWindowPreviews, .dockFolderFinder, .instantDock, .fitDock: .dock
+        case .dockWindowPreviews, .dockFolderFinder: .dockClicks
+        case .fitDock, .instantDock: .dockSize
+        case .hyperKey: .hyper
         }
     }
 
-    /// Placing windows (Maximize, Arrange) is on Windows, at the user's request; every other
-    /// fix is on Fixes.
     var settingsTab: SettingsTab {
-        group == .maximize ? .windows : .fixes
+        switch group {
+        case .maximize, .spaces: .windows
+        case .dockClicks, .dockSize: .dock
+        // Cut and paste is a key in Finder, so it is with the other keys.
+        case .finder: .keyboard
+        case .mouse: .mouse
+        case .hyper: .shortcuts
+        }
     }
 }
 
@@ -92,26 +113,37 @@ struct SettingsView: View {
     @ObservedObject var audio: AudioController
     @ObservedObject var brightness: DDCController
     @ObservedObject var displayConnections: DisplayConnectionController
+    /// The tab that shows, so the zone editor reads the open windows only while it shows.
+    @ObservedObject var selection: SettingsSelection
     @State private var confirmsReset = false
 
     /// The width of each of a tab's two columns.
     static let columnWidth: CGFloat = 460
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            column { left }
-            column { right }
+        if tab == .zones {
+            ZoneEditorView(features: features, isShown: selection.tab == .zones)
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                if tab.isSingleColumn {
+                    column(width: Self.columnWidth * 2) { left }
+                } else {
+                    column { left }
+                    column { right }
+                }
+            }
+            // Fills the window, which takes the tab's height; the content stays at the top while
+            // the window grows or shrinks.
+            .frame(width: Self.columnWidth * 2)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        // Fills the window, which takes the tab's height; the content stays at the top while
-        // the window grows or shrinks.
-        .frame(width: Self.columnWidth * 2)
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    private func column<Content: View>(width: CGFloat = SettingsView.columnWidth,
+                                       @ViewBuilder _ content: () -> Content) -> some View {
         Form { content() }
             .formStyle(.grouped)
-            .frame(width: Self.columnWidth)
+            .frame(width: width)
             .frame(maxHeight: .infinity, alignment: .top)
     }
 
@@ -120,10 +152,15 @@ struct SettingsView: View {
         switch tab {
         case .general: general
         case .windows: fixes(.maximize)
-        case .fixes:
-            fixes(.dock)
+        case .zones: EmptyView()
+        case .dock: fixes(.dockClicks)
+        case .keyboard:
+            volume
             fixes(.finder)
-        case .keyboard: volume
+        case .mouse: fixes(.mouse)
+        case .shortcuts:
+            fixes(.hyper)
+            hyperAppKeys
         }
     }
 
@@ -131,11 +168,11 @@ struct SettingsView: View {
     private var right: some View {
         switch tab {
         case .general: permissions
-        case .windows: arrangeWindows
-        case .fixes:
-            fixes(.spaces)
-            fixes(.mouse)
+        case .windows: fixes(.spaces)
+        case .zones, .mouse: EmptyView()
+        case .dock: fixes(.dockSize)
         case .keyboard: brightnessSection
+        case .shortcuts: hyperTextKeys
         }
     }
 
@@ -179,6 +216,7 @@ struct SettingsView: View {
                     .disabled(!features.isActive(.greenButtonMaximize))
                 }
                 if feature == .fitDock {
+                    dockMinimumSizePicker
                     dockMagnificationPicker
                 }
                 if isLastInArea(feature, of: group) {
@@ -189,6 +227,23 @@ struct SettingsView: View {
         } header: {
             heading(group.title, group.detail)
         }
+    }
+
+    /// The smallest size Fit the Dock gives the Dock: each size the Dock snaps to, 48 by default.
+    private var dockMinimumSizePicker: some View {
+        Picker(selection: Binding(
+            get: { features.dockMinimumSize },
+            set: { features.dockMinimumSize = $0 }
+        )) {
+            ForEach(FitDockFeature.tileSizes, id: \.self) { size in
+                Text("\(Int(size))").tag(size)
+            }
+        } label: {
+            Text("Smallest size")
+            Text("The dock will not get smaller than this.")
+        }
+        .padding(.leading, 20)
+        .disabled(!features.isActive(.fitDock))
     }
 
     /// 1 is Off; the largest choice depends on the Dock's size, since the Dock can grow an
@@ -209,21 +264,6 @@ struct SettingsView: View {
         }
         .padding(.leading, 20)
         .disabled(!features.isActive(.fitDock))
-    }
-
-    @ViewBuilder
-    private var arrangeWindows: some View {
-        Section {
-            HStack {
-                Button("Edit Zones…") { features.openZoneEditor() }
-                Spacer()
-                Button("Arrange Now") { features.arrangeWindows(fromSettings: true) }
-            }
-        } header: {
-            heading("Arrange windows",
-                    "Puts each kind of app in its own zone of the screen, at a size that shows its sidebars. "
-                        + "A part of every window stays in view to click.")
-        }
     }
 
     @ViewBuilder
@@ -287,6 +327,51 @@ struct SettingsView: View {
     }
 
     /// A section's name with a line or two about it under it.
+    /// The keys that move and delete text under Hyper (`HyperKey`), the user's Karabiner rules.
+    private static let textKeys: [(keys: [String], action: String)] = [
+        (["⇪", "H J K L"], "Arrow keys"),
+        (["⇪", ";"], "Back one word"),
+        (["⇪", "'"], "Forward one word"),
+        (["⇪", "I"], "Start of the line"),
+        (["⇪", "O"], "End of the line"),
+        (["⇪", "U"], "Page up"),
+        (["⇪", "P"], "Page down"),
+        (["⇪", "M"], "Delete"),
+        (["⇪", "N"], "Delete one word"),
+        (["⇪", ","], "Delete forward"),
+        (["⇪", "."], "Delete one word forward"),
+        (["⇪", "Delete"], "Delete forward"),
+        (["⇪", "Space"], "Return"),
+    ]
+
+    /// The keys that open apps under Hyper (`HyperKey.appKeys`), the user's Raycast hotkeys.
+    private var hyperAppKeys: some View {
+        Section {
+            ShortcutList(shortcuts: HyperKey.appKeys.map { ($0.shift ? ["⇪", "⇧", $0.key] : ["⇪", $0.key], $0.app.name) },
+                         keyNames: features.hyperKeyHidesAppInFront
+                             ? "Brings the app forward, or opens it when it is not open. When the app is in front, the key hides it."
+                             : "Brings the app forward, or opens it when it is not open.")
+                .disabled(!features.isActive(.hyperKey))
+            Toggle(isOn: Binding(get: { features.hyperKeyHidesAppInFront },
+                                 set: { features.hyperKeyHidesAppInFront = $0 })) {
+                Text("Hide the app when it is in front")
+                Text("Press the key again to hide the app. Press it once more to show it.")
+            }
+            .disabled(!features.isActive(.hyperKey))
+        } header: {
+            heading("Opening apps", "Keys that work with Caps Lock held, in any app.")
+        }
+    }
+
+    private var hyperTextKeys: some View {
+        Section {
+            ShortcutList(shortcuts: Self.textKeys, keyNames: "Hold Shift too with the keys that move, to select as you move.")
+                .disabled(!features.isActive(.hyperKey))
+        } header: {
+            heading("Moving and deleting text", "Keys that work with Caps Lock held, in any app.")
+        }
+    }
+
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
@@ -408,7 +493,9 @@ struct SettingsView: View {
 }
 
 extension SettingsTab {
-    var size: CGSize { CGSize(width: SettingsView.columnWidth * 2, height: height) }
+    var size: CGSize {
+        self == .zones ? ZoneEditorView.size : CGSize(width: SettingsView.columnWidth * 2, height: height)
+    }
 
     /// Used only when the tab's content cannot be measured: the window takes the height of
     /// each tab's content as it changes tab (`SettingsTabsController.fittedSize`).
@@ -416,8 +503,11 @@ extension SettingsTab {
         switch self {
         case .general: 420
         case .windows: 420
-        case .fixes: 300
-        case .keyboard: 300
+        case .zones: ZoneEditorView.size.height
+        case .dock: 360
+        case .keyboard: 360
+        case .mouse: 160
+        case .shortcuts: 420
         }
     }
 }
@@ -429,6 +519,7 @@ final class SettingsWindowController {
     private let features: FeatureController
     private let menuBarIcon: MenuBarIconSetting
     private let updates: UpdateManager
+    private let selection = SettingsSelection()
     private var window: NSWindow?
 
     init(model: AppModel, features: FeatureController, menuBarIcon: MenuBarIconSetting, updates: UpdateManager) {
@@ -452,7 +543,7 @@ final class SettingsWindowController {
                 let view = SettingsView(tab: tab, model: model, features: features, menuBarIcon: menuBarIcon,
                                         launchAtLogin: model.launchAtLogin, updates: updates,
                                         audio: model.audio, brightness: model.brightness,
-                                        displayConnections: model.displayConnections)
+                                        displayConnections: model.displayConnections, selection: selection)
                 let host = NSHostingController(rootView: view)
                 // The window takes each tab's size itself (`SettingsTabsController`).
                 host.sizingOptions = []
@@ -469,7 +560,11 @@ final class SettingsWindowController {
             }
             let saved = UserDefaults.standard.string(forKey: Self.tabKey).flatMap(SettingsTab.init(rawValue:))
             tabs.selectedTabViewItemIndex = SettingsTab.allCases.firstIndex(of: saved ?? .general) ?? 0
-            tabs.selectionChanged = { tab in UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey) }
+            selection.tab = saved ?? .general
+            tabs.selectionChanged = { [selection] tab in
+                selection.tab = tab
+                UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey)
+            }
             let window = NSWindow(contentViewController: tabs)
             window.styleMask = [.titled, .closable]
             window.toolbarStyle = .preference
@@ -483,6 +578,12 @@ final class SettingsWindowController {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+}
+
+/// The tab that shows now.
+@MainActor
+final class SettingsSelection: ObservableObject {
+    @Published var tab: SettingsTab = .general
 }
 
 /// Grows or shrinks the window to each tab, and remembers the tab, so Settings opens
@@ -522,7 +623,8 @@ extension SettingsTabsController {
     static func fittedSize(of item: NSTabViewItem, tab: SettingsTab, in window: NSWindow?) -> CGSize {
         // Each column's form scrolls inside its own scroll view, so its fitting size is not its
         // content's height. The scroll view's content has that height; the taller column wins.
-        guard let view = item.viewController?.view else { return tab.size }
+        // The zone editor has one fixed size, and lists that scroll inside it.
+        guard tab != .zones, let view = item.viewController?.view else { return tab.size }
         view.layoutSubtreeIfNeeded()
         let fitting = Self.scrollViews(in: view).compactMap { scrollView -> CGFloat? in
             guard let document = scrollView.documentView else { return nil }
@@ -544,6 +646,7 @@ extension SettingsTabsController {
 /// Keyboard shortcuts as keycaps beside what they do.
 private struct ShortcutList: View {
     let shortcuts: [(keys: [String], action: String)]
+    var keyNames = Feature.keyNames
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -563,7 +666,7 @@ private struct ShortcutList: View {
                     }
                 }
             }
-            Text(Feature.keyNames)
+            Text(keyNames)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -58,6 +58,12 @@ public final class KeptSizeStore: @unchecked Sendable {
         defer { lock.unlock() }
         var all = entries()
         all[key] = Entry(width: size.width, height: size.height, at: clock().timeIntervalSinceReferenceDate)
+        save(all)
+    }
+
+    /// Saves the entries; drops the oldest when there are more than `limit`.
+    private func save(_ entries: [String: Entry]) {
+        var all = entries
         if all.count > limit {
             // The oldest first; the key breaks a tie, so the result is always the same.
             let oldest = all.sorted { ($0.value.at, $0.key) < ($1.value.at, $1.key) }
@@ -65,6 +71,50 @@ public final class KeptSizeStore: @unchecked Sendable {
             for (key, _) in oldest { all.removeValue(forKey: key) }
         }
         defaults.set(all.mapValues(\.plist), forKey: Self.defaultsKey)
+    }
+
+    /// A side that stays smaller than asked by this share or more, at its size from before the
+    /// move, is a fixed side (`WindowArranger.followUp`). Finder's rounding is about 5%.
+    public static let fixedSideShare: CGFloat = 0.15
+
+    /// The sides that each app keeps at one length whatever is asked, by bundle identifier; a
+    /// length of 0 is a side that is not fixed. A learnt side much smaller than asked comes only
+    /// from a fixed side (a smallest size is larger), so it counts for every size that is asked
+    /// (System Settings keeps a width of 740 at every size, the owner's report of 6 December
+    /// 2026: learnt for each asked size alone, each new size placed the window for another width
+    /// first, and it jumped). The newest entry gives the length.
+    public func fixedSides() -> [String: CGSize] {
+        lock.lock()
+        defer { lock.unlock() }
+        let oldest = clock().timeIntervalSinceReferenceDate - Self.maximumAge
+        var found: [String: (width: (CGFloat, Double)?, height: (CGFloat, Double)?)] = [:]
+        for (key, entry) in entries() where entry.at >= oldest {
+            guard let bar = key.lastIndex(of: "|") else { continue }
+            let app = String(key[..<bar])
+            let asked = key[key.index(after: bar)...].split(separator: "x").compactMap { Double($0) }
+            guard asked.count == 2 else { continue }
+            var sides = found[app] ?? (nil, nil)
+            if entry.width < asked[0] * (1 - Self.fixedSideShare), entry.at >= sides.width?.1 ?? -.infinity {
+                sides.width = (entry.width, entry.at)
+            }
+            if entry.height < asked[1] * (1 - Self.fixedSideShare), entry.at >= sides.height?.1 ?? -.infinity {
+                sides.height = (entry.height, entry.at)
+            }
+            if sides.width != nil || sides.height != nil { found[app] = sides }
+        }
+        return found.mapValues { CGSize(width: $0.width?.0 ?? 0, height: $0.height?.0 ?? 0) }
+    }
+
+    /// The size to ask for: a learnt size for this request, else the asked size, with each fixed
+    /// side at its fixed length. Nil when nothing was learnt.
+    public static func kept(asked: CGSize, learnt: CGSize?, fixed: CGSize?) -> CGSize? {
+        guard learnt != nil || fixed != nil else { return nil }
+        var size = learnt ?? asked
+        if let fixed {
+            if fixed.width > 0 { size.width = fixed.width }
+            if fixed.height > 0 { size.height = fixed.height }
+        }
+        return size
     }
 
     /// Removes every size that was learnt.
