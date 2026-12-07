@@ -3,21 +3,24 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.3.2</title>
-      <sparkle:version>300290000</sparkle:version>
-      <sparkle:shortVersionString>0.3.2</sparkle:shortVersionString>
+      <title>v0.3.3</title>
+      <sparkle:version>300390000</sparkle:version>
+      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- New: the menu bar menu now lists your open apps. For each app you can choose its size and its zone there, and in a Boat + oars zone whether it is a boat or an oar. The choice applies at the next arrange.
-- New: a Boat + oars zone can have its own settings for each kind of display. The menu over the preview in the Zones window starts with All displays, then Laptop, Large screen and Very wide screen, each with the displays that it covers.
-- New: a Diagonal zone has a Diagonal overlap setting: how much of each window lies over the window before it. It starts at 95%.
-- New: the Zones window has a Size of other apps menu, for every app that has no size of its own. It starts at Small.
-- The zones now list the apps that you keep in the Dock. Use + and − to add or remove an app.
-- The five sizes are now in equal steps, from Extra small to Extra large. An app with no chosen size is Small. Finder is Small, Mail is Medium and a browser is Large.
-- In a Boat + oars zone, every window now keeps its own size, so two apps with the same size are the same size on screen. The Size setting for oars is removed.
-- Oars now lie 70% over the boat when you have not chosen an Overlap, and the overlap is the same with a straight and a diagonal boat stack.
-- In the Zones window you can choose several app rows at once and give all of them one size, or remove all of them.
+      <description sparkle:format="plain-text">- New: Hyper key, on the Shortcuts tab (off until you turn it on). Caps Lock works as Control, Option and Command held together. Press it by itself for Escape. With Caps Lock held, H J K L are the arrow keys, and other letters move the cursor, select and delete text. Caps Lock with a letter opens an app or brings it forward, and the same keys hide it again. Caps Lock with V pastes text with no formatting.
+- New: press Control-Option-Shift-Command-A (⌃⌥⇧⌘A) in any app to arrange your windows.
+- New: Settings has a tab for each part of your Mac: General, Windows, Zones, Dock, Keyboard, Mouse and Shortcuts.
+- New: the Zones window is now the Zones tab. Click a zone on the map to see its apps and settings. The Apps page shows every app that has a zone of its own, in a table. The zone picture is removed.
+- New: Fit the Dock has a Smallest size setting (48 at the start). On a laptop's own screen, the Dock gets the smallest size.
+- New: a Boat + oars zone has an Overlap setting for its boats. The boats always stack in steps, and the Stack setting is replaced by First boat (at the top or at the bottom). The oars now go round the whole stack of boats.
+- New: each app can have its width and height swapped (Flip Width and Height), in the Zones tab and in the menu bar menu. This replaces the Tall size.
+- Maximized windows now stay clear of the Dock. When the Dock changes its size, its place or auto-hide, maximized windows change with it.
+- Windows that Arrange Windows placed, and that you did not move or resize since, also change with the Dock.
+- Display kinds are now Laptop screen (your laptop's own screen), Screens &lt; 21:9 and Screens ≥ 21:9.
+- In the menu bar menu, your open apps are now under Settings and Quit, with their icons.
+- Fit the Dock now keeps a Dock size that you set yourself until your displays change.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.2/Simple-Mac-Fixes-v0.3.2-macos-x64.zip" length="4663171" type="application/octet-stream" sparkle:edSignature="kvRTvngy22mISsWH8OfQC4aL9aY5yZIUiXs8SdralMS4fWbYCi/wur3gDgzZvDqx8FqLRKgEWJfu0Yyregn6Dg==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.3/Simple-Mac-Fixes-v0.3.3-macos-x64.zip" length="4734201" type="application/octet-stream" sparkle:edSignature="xeIgmHPe8QZRUHI4AQWlgeQKD8CY1WuOyKhb5i1KelWpYqDZet8Mo1tHYFDMPuOwffBA2vBukK96erdYsJosBg==" />
     </item>
   </channel>
 </rss>
