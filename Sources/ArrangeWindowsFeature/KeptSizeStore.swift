@@ -95,10 +95,10 @@ public final class KeptSizeStore: @unchecked Sendable {
             guard asked.count == 2 else { continue }
             var sides = found[app] ?? (nil, nil)
             if entry.width < asked[0] * (1 - Self.fixedSideShare), entry.at >= sides.width?.1 ?? -.infinity {
-                sides.width = (entry.width, entry.at)
+                sides.width = (CGFloat(entry.width), entry.at)
             }
             if entry.height < asked[1] * (1 - Self.fixedSideShare), entry.at >= sides.height?.1 ?? -.infinity {
-                sides.height = (entry.height, entry.at)
+                sides.height = (CGFloat(entry.height), entry.at)
             }
             if sides.width != nil || sides.height != nil { found[app] = sides }
         }
