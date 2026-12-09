@@ -45,6 +45,8 @@ extension ArrangeSetup {
     /// - Each Dock app that is not in `seen` and that no list names goes to the end of the list
     ///   of the zone that it sorts to by itself, in the Dock's order. So its windows go to the
     ///   same zone as before, and it has a row in the Zones window.
+    /// - Each Dock app in `seen` that no list names was taken out by the person, so it follows
+    ///   Other apps (`followsOtherApps`).
     /// - Nothing else is removed: an app that left the Dock stays listed.
     public func withDockApps(_ dock: [AppInfo], seen: Set<String>?) -> ArrangeSetup {
         var setup = normalized()
@@ -57,10 +59,16 @@ extension ArrangeSetup {
             }
         }
         for app in dock {
-            guard let id = app.bundleIdentifier, !(seen ?? []).contains(id.lowercased()) else { continue }
+            guard let id = app.bundleIdentifier else { continue }
             let zones = AppZones(setup: setup)
             guard zones.listing(for: app) == nil else { continue }
-            setup.zones[zones.zoneIndex(for: app)].apps.append(ZoneApp(bundleIdentifier: id))
+            if (seen ?? []).contains(id.lowercased()) {
+                // A Dock app listed once and not listed now: the person took it out, so it
+                // follows Other apps. This also covers apps taken out before that rule.
+                setup.followsOtherApps = (setup.followsOtherApps ?? []) + [id]
+            } else {
+                setup.zones[zones.zoneIndex(for: app)].apps.append(ZoneApp(bundleIdentifier: id))
+            }
         }
         return setup.normalized()
     }

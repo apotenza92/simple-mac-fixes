@@ -253,10 +253,11 @@ final class ZoneEngineTests: XCTestCase {
         // Less over the hull: the top-right window sticks out further.
         XCTAssertGreaterThan(less.satellites[0].frame.maxX - less.hull.maxX,
                              standard.satellites[0].frame.maxX - standard.hull.maxX)
-        // Through the planner: a zone's values reach the star.
+        // Through the planner: the Oars Overlap reaches the star.
         var setup = ArrangeSetup.standard
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
-        setup.zones[middle].layout = .mainAndAround(MainAndAround(overlap: 0.4, aroundShare: 0.4))
+        setup.zones[middle].layout = .mainAndAround(MainAndAround(aroundShare: 0.4))
+        setup.overlaps = Overlaps(boats: Overlaps.standard.boats, oars: 0.4, diagonal: Overlaps.standard.diagonal)
         let apps = [S.t3, S.unknown]
         let before = plan(apps, area: S.large, setup: .standard).targets.first { $0.id == 1 }!
         let after = plan(apps, area: S.large, setup: setup).targets.first { $0.id == 1 }!
@@ -273,7 +274,8 @@ final class ZoneEngineTests: XCTestCase {
         // Butter Paper first: now it goes to the right middle.
         setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.butterpaper.desktop", role: .main),
                                     ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main)]
-        let standard = plan(apps, area: S.ultrawide, setup: S.twoMainSlots).targets
+        // Butter Paper is listed as a boat after T3 Code (an unlisted app is an oar).
+        let standard = plan(apps, area: S.ultrawide, setup: S.withBoats(S.twoMainSlots)).targets
         let changed = plan(apps, area: S.ultrawide, setup: S.mainSlots(2, in: setup)).targets
         XCTAssertGreaterThan(standard.first { $0.id == 0 }!.frame.midX, S.ultrawide.midX, "T3 Code on the right")
         XCTAssertGreaterThan(changed.first { $0.id == 1 }!.frame.midX, S.ultrawide.midX, "Butter Paper on the right")

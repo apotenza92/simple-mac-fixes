@@ -31,18 +31,22 @@ public struct PlanApp: Sendable, Equatable {
     }
 
     /// The app's facts on a screen whose usable area has the size `screen`. Its role is the one
-    /// listed for it, else the one chosen for other apps (`ArrangeSetup.otherAppsRole`), else main
-    /// when its own shape is a document's.
+    /// listed for it, else the one chosen for other apps (`ArrangeSetup.roleForOtherApps`). A
+    /// listed app with no role is main when its own shape is a document's.
     public init(info: AppInfo, zones: AppZones, screen: CGSize) {
         let listing = zones.listing(for: info)
         let zone = zones.setup.zones[listing?.zone ?? zones.zoneIndex(for: info)]
-        let role = listing.map { $0.app.role } ?? zones.setup.otherAppsRole
+        let role = listing.map { $0.app.role } ?? .some(zones.setup.roleForOtherApps)
         let isMain = role.map { $0 == .main } ?? (AppProfiles.shape(for: info) == .document)
         self.init(zone: zone.id,
                   size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, chosen: listing?.app.size,
-                                            flipped: listing?.app.flipped, screen: screen),
+                                            flipped: listing?.app.flipped, screen: screen,
+                                            sizes: zones.setup.windowSizes),
                   rank: listing?.rank,
-                  neverHull: AppProfiles.isNeverHull(info) || role == .around,
+                  // Only an app listed as an oar is never the boat. An app that no zone lists
+                  // is an oar, but its window in front can still be the boat of a middle with
+                  // no boat, as before.
+                  neverHull: listing?.app.role == .around,
                   least: AppProfiles.leastSize(for: info), isHull: isMain,
                   mainRank: isMain ? listing?.rank : nil)
     }
@@ -94,7 +98,7 @@ public enum ArrangePlanner {
             public let order: Int
             /// For a window round the main windows: the number of the boat it goes round (the
             /// first main window of its middle, counted from 1) and its place round that boat
-            /// (counted from 1), so the Zones window says "Oar 1.2" (the owner's request: oars
+            /// (counted from 1), so the Zones window says "Around 1.2" (the owner's request: oars
             /// numbered under their boat). Nil for the other windows, and for a round with no boat.
             public var oar: (boat: Int, index: Int)? = nil
 
@@ -164,13 +168,12 @@ public enum ArrangePlanner {
     /// in front of the other zones (the owner's request). With none, the last zone of the setup does.
     /// It never changes a window's place: the lists' order alone sets the places, in every zone
     /// (the owner's request of 5 December 2026, so that an arrange from another app moves nothing).
-    /// `kind` is the screen's kind (`ScreenKind`); with none, a screen of this size that is not
-    /// a laptop's own screen.
     public static func plan(entries: [PlanEntry], area: CGRect, gap: CGFloat, screen: CGSize? = nil,
-                            kind: ScreenKind? = nil, setup: ArrangeSetup = .standard, front: Int? = nil) -> Plan {
+                            setup: ArrangeSetup = .standard, front: Int? = nil) -> Plan {
         let screen = screen ?? area.size
-        let kind = kind ?? ScreenKind(size: screen, isBuiltIn: false)
         let zones = setup.zones
+        // A setup that is not normalized can still hold the zones' own Overlap values.
+        let overlaps = (setup.overlaps ?? Overlaps.gathered(from: setup.zones)).clamped()
         guard !zones.isEmpty else { return Plan(targets: [], raiseGroups: []) }
         var indexOf: [Zone.ID: Int] = [:]
         for (index, zone) in zones.enumerated() where indexOf[zone.id] == nil { indexOf[zone.id] = index }
@@ -187,15 +190,14 @@ public enum ArrangePlanner {
             let group = byZone[index]
             guard !group.isEmpty else { continue }
             let room = zone.room.rect(in: area)
-            // A kind of display can have its own Boat and oars settings (`Zone.screens`).
-            if let values = zone.values(on: kind) {
-                let result = planMainAndAround(group, zone: index, anchor: zone.anchor, values: values,
+            if let values = zone.values {
+                let result = planMainAndAround(group, zone: index, anchor: zone.anchor, values: values, overlaps: overlaps,
                                                step: zone.spacing.step, room: room,
                                                wholeScreen: zone.room == .wholeScreen, gap: gap, screen: screen)
                 placed += result.placed
                 raiseOrder[index] = result.raise
             } else {
-                let result = planSlots(group, zone: index, zone, in: room, gap: gap)
+                let result = planSlots(group, zone: index, zone, in: room, gap: gap, overlap: overlaps.diagonal)
                 placed += result.placed
                 raiseOrder[index] = result.raise
             }
@@ -235,13 +237,13 @@ public enum ArrangePlanner {
 
     /// A zone of places: steps into the corner, a diamond or a diagonal.
     private static func planSlots(_ entries: [PlanEntry], zone index: Int, _ zone: Zone, in room: CGRect,
-                                  gap: CGFloat) -> (placed: [Placed], raise: [PlanEntry]) {
+                                  gap: CGFloat, overlap: Double) -> (placed: [Placed], raise: [PlanEntry]) {
         let sizes = entries.map(\.size)
         let largest = sizes.reduce(CGSize.zero) {
             CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
         }
         let slots = WindowLayout.slots(count: entries.count, size: largest, anchor: zone.anchor, layout: zone.layout,
-                                       spacing: zone.spacing, in: room, gap: gap, overlap: CGFloat(zone.shownOverlap))
+                                       spacing: zone.spacing, in: room, gap: gap, overlap: CGFloat(overlap))
         // The first app in the zone's list goes lowest, each next one a step up; or highest, each
         // next one a step down (Window sort order).
         let firstFirst = zone.firstPlace == .top
@@ -285,13 +287,13 @@ public enum ArrangePlanner {
     /// round them. The zone has one middle for each main slot (`MainAndAround.mainSlots`), side by
     /// side, each with its own star.
     private static func planMainAndAround(_ entries: [PlanEntry], zone: Int, anchor: ZoneAnchor,
-                                          values: MainAndAround, step: CGSize, room zoneRoom: CGRect, wholeScreen: Bool,
+                                          values: MainAndAround, overlaps: Overlaps, step: CGSize, room zoneRoom: CGRect, wholeScreen: Bool,
                                           gap: CGFloat, screen: CGSize)
         -> (placed: [Placed], raise: [PlanEntry]) {
         let room = zoneRoom
         // Overlap is the share of an oar's area that the boat hides: at a corner, the square root
         // of it each way (`shareEachWay`).
-        let overlap = WindowLayout.shareEachWay(hiding: CGFloat(values.overlap))
+        let overlap = WindowLayout.shareEachWay(hiding: CGFloat(overlaps.oars))
         // Every window keeps its own size, so the saved Size (`MainAndAround.aroundShare`) is not used.
         let aroundShare: CGFloat = 1
         let inner = room.insetBy(dx: gap, dy: gap)
@@ -352,9 +354,11 @@ public enum ArrangePlanner {
         var firstHull: (top: CGFloat, targets: Range<Int>, bounds: CGRect)?
         for (middle, (group, middleArea)) in middles.enumerated() {
             // The main apps (T3 Code, Butter Paper, Word…) are hulls, stacked from top to
-            // bottom in the centre; with none, the window in front is the hull. An app with
-            // a place of its own round the hull (Finder) is never the hull (the user's
-            // request). With only such apps, the star goes round an empty hull.
+            // bottom in the centre; with none, the window in front is the hull, Finder too (no
+            // app is special since 9 December 2026, the owner's request). An app listed as
+            // around is never the hull. With only such apps, the star goes round an
+            // empty hull the size of its largest window, so each window goes where it would go
+            // round a real centre window of that size (the owner's request of 9 December 2026).
             var hulls = group.filter { entries[$0].app.isHull }
             if hulls.isEmpty, let front = group.filter({ !entries[$0].app.neverHull })
                 .min(by: { entries[$0].depth < entries[$1].depth }) {
@@ -365,7 +369,7 @@ public enum ArrangePlanner {
                 CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
             }
             var hullSize = hulls.isEmpty
-                ? CGSize(width: satellite.width / aroundShare, height: satellite.height / aroundShare)
+                ? satellite
                 : hulls.map { sizes[$0] }.reduce(CGSize.zero) {
                     CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
                 }
@@ -383,7 +387,7 @@ public enum ArrangePlanner {
             // Each boat lies Boat overlap over the one before it, so the rest of it shows.
             // A stack that does not fit the room takes smaller steps, so every boat keeps its size.
             let boatStep = WindowLayout.fitting(
-                WindowLayout.boatStep(for: hullSize, overlap: CGFloat(values.boatOverlap)),
+                WindowLayout.boatStep(for: hullSize, overlap: CGFloat(overlaps.boats)),
                 boat: hullSize, count: hulls.count, in: middleArea.insetBy(dx: gap, dy: gap))
             var star = WindowLayout.star(hull: WindowLayout.stackSize(of: hullSize, count: hulls.count, step: boatStep),
                                          satellite: satellite, count: others.count, in: middleArea,

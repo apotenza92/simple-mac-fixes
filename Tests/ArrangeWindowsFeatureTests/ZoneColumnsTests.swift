@@ -59,9 +59,9 @@ final class ZoneColumnsTests: XCTestCase {
 
     func testTheColumnsHaveThePlacedAppsFirstThenTheOthersByName() {
         let columns = model().columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.main, ["com.t3tools.t3code", "com.microsoft.Word"], "T3 Code is placed, Word is not")
+        XCTAssertEqual(columns.main, ["com.t3tools.t3code"], "T3 Code is placed, Word is not")
         XCTAssertEqual(columns.placedMain, 1)
-        XCTAssertEqual(columns.around, ["com.apple.finder", "com.example.unknown"], "by name")
+        XCTAssertEqual(columns.around, ["com.apple.finder", "com.microsoft.Word", "com.example.unknown"], "by name")
         XCTAssertEqual(columns.placedAround, 0)
     }
 
@@ -90,10 +90,11 @@ final class ZoneColumnsTests: XCTestCase {
 
     func testAPlacedAppMovesInsideItsColumn() {
         var model = model()
-        // Word is unplaced: a drop before its own row, or at the end of the column, places nothing.
+        // Word is unplaced, so an oar (Around: Finder, Word, the unknown app): a drop before its
+        // own row, or just after it, places nothing.
         let before = model.setup
-        model.moveAppToColumn("com.microsoft.Word", role: .main, before: 1, in: "middle", installed: apps)
-        model.moveAppToColumn("com.microsoft.Word", role: .main, before: 2, in: "middle", installed: apps)
+        model.moveAppToColumn("com.microsoft.Word", role: .around, before: 1, in: "middle", installed: apps)
+        model.moveAppToColumn("com.microsoft.Word", role: .around, before: 2, in: "middle", installed: apps)
         XCTAssertEqual(model.setup, before)
         model.moveAppToColumn("com.microsoft.Word", role: .main, before: 0, in: "middle", installed: apps)
         XCTAssertEqual(listed(model), ["com.microsoft.Word", "com.t3tools.t3code"])
@@ -111,20 +112,20 @@ final class ZoneColumnsTests: XCTestCase {
         // Finder (never placed, in Around) goes to Main, before T3 Code.
         model.moveAppToColumn("com.apple.finder", role: .main, before: 0, in: "middle", installed: apps)
         var columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.main, ["com.apple.finder", "com.t3tools.t3code", "com.microsoft.Word"])
-        XCTAssertEqual(columns.around, ["com.example.unknown"])
+        XCTAssertEqual(columns.main, ["com.apple.finder", "com.t3tools.t3code"])
+        XCTAssertEqual(columns.around, ["com.microsoft.Word", "com.example.unknown"])
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps.first, ZoneApp(bundleIdentifier: "com.apple.finder", role: .main))
 
         // T3 Code goes from Main to Around, at the top.
         model.moveAppToColumn("com.t3tools.t3code", role: .around, before: 0, in: "middle", installed: apps)
         columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.main, ["com.apple.finder", "com.microsoft.Word"])
-        XCTAssertEqual(columns.around, ["com.t3tools.t3code", "com.example.unknown"])
+        XCTAssertEqual(columns.main, ["com.apple.finder"])
+        XCTAssertEqual(columns.around, ["com.t3tools.t3code", "com.microsoft.Word", "com.example.unknown"])
 
         // The unknown app goes to the top of Around, before T3 Code.
         model.moveAppToColumn("com.example.unknown", role: .around, before: 0, in: "middle", installed: apps)
         columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.t3tools.t3code"])
+        XCTAssertEqual(columns.around, ["com.example.unknown", "com.t3tools.t3code", "com.microsoft.Word"])
         XCTAssertEqual(columns.placedAround, 2)
         assertValid(model)
     }
@@ -153,20 +154,20 @@ final class ZoneColumnsTests: XCTestCase {
         let apps = self.apps + [installed(S.other, name: "Alpha"), installed(app("com.example.beta"), name: "Beta")]
         // Around has four unplaced rows, by name: Alpha, Beta, Finder, Zebra. Zebra goes to the top.
         XCTAssertEqual(model.columns(in: "middle", installed: apps).around,
-                       ["com.example.other", "com.example.beta", "com.apple.finder", "com.example.unknown"])
+                       ["com.example.other", "com.example.beta", "com.apple.finder", "com.microsoft.Word", "com.example.unknown"])
         model.moveAppToColumn("com.example.unknown", role: .around, before: 0, in: "middle", installed: apps)
         var columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.example.other", "com.example.beta", "com.apple.finder"])
+        XCTAssertEqual(columns.around, ["com.example.unknown", "com.example.other", "com.example.beta", "com.apple.finder", "com.microsoft.Word"])
         XCTAssertEqual(columns.placedAround, 1)
         // Finder dropped before Alpha (an unplaced row): only Zebra is placed above, so it goes after Zebra.
         model.moveAppToColumn("com.apple.finder", role: .around, before: 1, in: "middle", installed: apps)
         columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.example.other", "com.example.beta"])
+        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.example.other", "com.example.beta", "com.microsoft.Word"])
         XCTAssertEqual(columns.placedAround, 2)
         // Alpha dropped at the very end of the column goes after the last placed app, not at the end.
         model.moveAppToColumn("com.example.other", role: .around, before: 4, in: "middle", installed: apps)
         columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.example.other", "com.example.beta"])
+        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.example.other", "com.example.beta", "com.microsoft.Word"])
         XCTAssertEqual(columns.placedAround, 3)
     }
 
@@ -208,7 +209,7 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertEqual(listed(model), ["com.t3tools.t3code", "com.example.unknown"])
         XCTAssertEqual(model.setup.zone(id: "middle")?.apps.last, ZoneApp(bundleIdentifier: "com.example.unknown", size: .large))
         let columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder"], "placed first, still Around")
+        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder", "com.microsoft.Word"], "placed first, still Around")
         XCTAssertEqual(columns.placedAround, 1)
         assertValid(model)
     }
@@ -436,7 +437,8 @@ final class ZoneColumnsTests: XCTestCase {
         var setup = ArrangeSetup.standard
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].apps = [entry(S.t3, .main), entry(S.butter, .main), entry(S.word, .main)]
-        setup.zones[middle].layout = .mainAndAround(MainAndAround(firstBoat: firstBoat, boatOverlap: boatOverlap))
+        setup.zones[middle].layout = .mainAndAround(MainAndAround(firstBoat: firstBoat))
+        setup.overlaps = Overlaps(boats: boatOverlap, oars: Overlaps.standard.oars, diagonal: Overlaps.standard.diagonal)
         let scenario = Scenario(name: "stack", area: S.large, gap: 8,
                                 windows: S.windows(windows, in: S.large, depths: Array(windows.indices)))
         return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: S.large, gap: 8,
@@ -454,21 +456,27 @@ final class ZoneColumnsTests: XCTestCase {
             let model = ZoneEditorModel(setup: setup, selectedID: nil)
             return (facts.isHull, model.role(of: info.bundleIdentifier!, in: facts.zone, info: info))
         }
-        // Automatic: an app of no large kind is an oar.
+        // Oar by default, also for an app of the large kind (no Automatic choice any more).
         XCTAssertFalse(role(S.unknown, setup).planned)
         XCTAssertEqual(role(S.unknown, setup).shown, .around)
+        XCTAssertFalse(role(S.butter, setup).planned)
+        XCTAssertEqual(role(S.butter, setup).shown, .around)
         setup.otherAppsRole = .main
         XCTAssertTrue(role(S.unknown, setup).planned)
         XCTAssertEqual(role(S.unknown, setup).shown, .main)
         setup.otherAppsRole = .around
         XCTAssertFalse(role(S.unknown, setup).planned)
-        XCTAssertTrue(PlanApp(info: S.unknown, zones: AppZones(setup: setup), screen: S.large.size).neverHull)
+        // An unlisted oar can still be the boat of a middle with no boat (the window in front).
+        XCTAssertFalse(PlanApp(info: S.unknown, zones: AppZones(setup: setup), screen: S.large.size).neverHull)
         // A listed boat stays a boat.
         XCTAssertTrue(role(S.t3, setup).planned)
         XCTAssertEqual(role(S.t3, setup).shown, .main)
-        // Saved and read back.
+        // Saved and read back; Oar is the default, so it is saved as no choice.
+        setup.otherAppsRole = .main
         let data = try! JSONEncoder().encode(setup)
-        XCTAssertEqual(try! JSONDecoder().decode(ArrangeSetup.self, from: data).otherAppsRole, .around)
+        XCTAssertEqual(try! JSONDecoder().decode(ArrangeSetup.self, from: data).otherAppsRole, .main)
+        setup.otherAppsRole = .around
+        XCTAssertNil(setup.normalized().otherAppsRole)
     }
 
     /// The plan gives each zone's windows back to front as the arrange leaves them (the preview
@@ -595,8 +603,8 @@ final class ZoneColumnsTests: XCTestCase {
         let hull = frames[0]!
         // B is placed: first place, top right.
         XCTAssertTrue(frames[3]!.midX > hull.midX && frames[3]!.midY < hull.midY)
-        // Butter Paper is unplaced: behind T3 Code in the stack, so lower down.
-        XCTAssertGreaterThan(frames[1]!.minY, frames[0]!.minY)
+        // Butter Paper is unplaced, so an oar: not on the first place either.
+        XCTAssertFalse(frames[1]!.maxX > hull.maxX && frames[1]!.minY < hull.minY)
         // A is unplaced: not on the first place (the top right corner).
         XCTAssertFalse(frames[2]!.maxX > hull.maxX && frames[2]!.minY < hull.minY)
     }

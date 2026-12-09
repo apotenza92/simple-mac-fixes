@@ -105,11 +105,57 @@ public final class KeptSizeStore: @unchecked Sendable {
         return found.mapValues { CGSize(width: $0.width?.0 ?? 0, height: $0.height?.0 ?? 0) }
     }
 
-    /// The size to ask for: a learnt size for this request, else the asked size, with each fixed
-    /// side at its fixed length. Nil when nothing was learnt.
-    public static func kept(asked: CGSize, learnt: CGSize?, fixed: CGSize?) -> CGSize? {
-        guard learnt != nil || fixed != nil else { return nil }
+    /// The least length of each side of each app's windows, by bundle identifier; 0 is a side
+    /// with no known least length. A side is an app's least length when two entries for
+    /// different asked lengths kept it at the same length, larger than asked (OpenClaw keeps a
+    /// width of 922 and a height of 628 for 810 × 589 and 907 × 618). It then counts for every
+    /// size asked: OpenClaw flipped to 589 × 810 kept 922 wide, more than half again as wide as
+    /// asked, so the follow-up took it for an animation, did not learn it, and the window stuck
+    /// out of the screen until it was pulled back (the owner's report of 9 December 2026). One
+    /// entry is not enough: Terminal rounds to whole rows (768 for 761, 876 for 869) and Reeder
+    /// keeps a height that its content needs (756 for 654, 921 for 869). The newest length gives it.
+    public func leastSides() -> [String: CGSize] {
+        lock.lock()
+        defer { lock.unlock() }
+        let oldest = clock().timeIntervalSinceReferenceDate - Self.maximumAge
+        // For each app and side: (kept length, asked length, when), for every side kept larger.
+        var grown: [String: (width: [(CGFloat, CGFloat, Double)], height: [(CGFloat, CGFloat, Double)])] = [:]
+        for (key, entry) in entries() where entry.at >= oldest {
+            guard let bar = key.lastIndex(of: "|") else { continue }
+            let app = String(key[..<bar])
+            let asked = key[key.index(after: bar)...].split(separator: "x").compactMap { Double($0) }
+            guard asked.count == 2 else { continue }
+            var sides = grown[app] ?? ([], [])
+            if entry.width > asked[0] + 2 { sides.width.append((CGFloat(entry.width), CGFloat(asked[0]), entry.at)) }
+            if entry.height > asked[1] + 2 { sides.height.append((CGFloat(entry.height), CGFloat(asked[1]), entry.at)) }
+            grown[app] = sides
+        }
+        func least(_ sides: [(CGFloat, CGFloat, Double)]) -> CGFloat {
+            var best: (length: CGFloat, at: Double)?
+            for side in sides {
+                let agrees = sides.contains { abs($0.0 - side.0) <= 2 && abs($0.1 - side.1) > 2 }
+                if agrees, side.2 >= best?.at ?? -.infinity { best = (side.0, side.2) }
+            }
+            return best?.length ?? 0
+        }
+        var found: [String: CGSize] = [:]
+        for (app, sides) in grown {
+            let size = CGSize(width: least(sides.width), height: least(sides.height))
+            if size.width > 0 || size.height > 0 { found[app] = size }
+        }
+        return found
+    }
+
+    /// The size to ask for: a learnt size for this request, else the asked size, with each side
+    /// at least its least length and each fixed side at its fixed length. Nil when nothing was
+    /// learnt.
+    public static func kept(asked: CGSize, learnt: CGSize?, fixed: CGSize?, least: CGSize? = nil) -> CGSize? {
+        guard learnt != nil || fixed != nil || least != nil else { return nil }
         var size = learnt ?? asked
+        if let least {
+            size.width = max(size.width, least.width)
+            size.height = max(size.height, least.height)
+        }
         if let fixed {
             if fixed.width > 0 { size.width = fixed.width }
             if fixed.height > 0 { size.height = fixed.height }

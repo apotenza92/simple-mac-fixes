@@ -28,9 +28,8 @@ final class OpenAppOrderTests: XCTestCase {
                     window(S.finder, "Finder")]
         let ranks = model.openRanks(in: "middle", windows: open, screen: screen)
         let columns = model.columns(in: "middle", installed: installed, openRanks: ranks)
-        XCTAssertEqual(columns.main, ["com.t3tools.t3code", "com.microsoft.Word"], "T3 Code is placed; Word is not open")
-        XCTAssertEqual(columns.around, ["com.anthropic.claudefordesktop", "com.example.unknown", "com.apple.finder",
-                                        "com.example.other"],
+        XCTAssertEqual(columns.main, ["com.t3tools.t3code"], "T3 Code is placed; Word is not open")
+        XCTAssertEqual(columns.around, ["com.anthropic.claudefordesktop", "com.example.unknown", "com.apple.finder", "com.example.other", "com.microsoft.Word"],
                        "open apps by Around 1, 2, 3, then the closed app")
         XCTAssertEqual(columns.placedMain, 1)
         XCTAssertEqual(columns.placedAround, 0)
@@ -56,8 +55,7 @@ final class OpenAppOrderTests: XCTestCase {
         let around = model.columns(in: "middle", installed: installed, openRanks: ranks).around
         XCTAssertEqual(around.first, "com.apple.finder", "placed: first, whatever the preview says")
         XCTAssertEqual(around.filter { $0 == "com.apple.finder" }.count, 1)
-        XCTAssertEqual(around, ["com.apple.finder", "com.anthropic.claudefordesktop", "com.example.other",
-                                "com.example.unknown"])
+        XCTAssertEqual(around, ["com.apple.finder", "com.anthropic.claudefordesktop", "com.example.other", "com.microsoft.Word", "com.example.unknown"])
     }
 
     func testWithNoOpenWindowTheOrderIsAsBefore() {
@@ -66,7 +64,7 @@ final class OpenAppOrderTests: XCTestCase {
         XCTAssertEqual(model.columns(in: "middle", installed: installed, openRanks: [:]),
                        model.columns(in: "middle", installed: installed))
         XCTAssertEqual(model.columns(in: "middle", installed: installed).around,
-                       ["com.anthropic.claudefordesktop", "com.apple.finder", "com.example.other", "com.example.unknown"],
+                       ["com.anthropic.claudefordesktop", "com.apple.finder", "com.example.other", "com.microsoft.Word", "com.example.unknown"],
                        "by name")
     }
 

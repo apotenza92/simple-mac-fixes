@@ -90,7 +90,8 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     public static let aroundShareRange = 0.05...1.0
     public static let mainSlotsRange = 1...3
 
-    /// How much of each around window lies over the main windows (`StarLayout` `overlap`).
+    /// The Oars Overlap that a zone had before the Overlap settings were global
+    /// (`ArrangeSetup.overlaps`). Read only once, to move it there; `normalized` then sets the default.
     public var overlap: Double
     /// The largest an around window can be, as a share of the main window (`satelliteShare`).
     public var aroundShare: Double
@@ -104,8 +105,7 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     public var mainSlots: Int
     /// Where the first main window of the stack goes: at the top or at the bottom. It is in front.
     public var firstBoat: FirstPlace
-    /// How much of each main window lies over the one before it in the stack (UI: the Boats
-    /// group's Overlap; `WindowLayout.boatOverlap`).
+    /// The Boats Overlap that a zone had before the Overlap settings were global, as `overlap`.
     public var boatOverlap: Double
 
     public init(overlap: Double = Double(WindowLayout.overlap), aroundShare: Double = Double(WindowLayout.satelliteShare),
@@ -141,6 +141,15 @@ public struct MainAndAround: Codable, Equatable, Sendable {
         boatOverlap = (try? values.decodeIfPresent(Double.self, forKey: .boatOverlap)) ?? Double(WindowLayout.boatOverlap)
     }
 
+    /// The values with the default Overlaps: the Overlap settings are global now
+    /// (`ArrangeSetup.overlaps`), so the zone's own are not kept.
+    var withoutOverlaps: MainAndAround {
+        var result = self
+        result.overlap = Double(WindowLayout.overlap)
+        result.boatOverlap = Double(WindowLayout.boatOverlap)
+        return result
+    }
+
     /// Every value inside its range.
     var clamped: MainAndAround {
         func fit(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
@@ -155,29 +164,62 @@ public struct MainAndAround: Codable, Equatable, Sendable {
     }
 }
 
-/// A kind of display that a Boat and oars zone can have its own settings for (the owner's request
-/// of 2 December 2026: the screen menu of the Zones window looked like a setting for each display
-/// and was only the preview's shape). No display is named, so a new one of the same kind gets the
-/// same settings. The rules (the owner's request of 6 December 2026: ask macOS for the laptop's
-/// own screen, and sort the others by their shape): the laptop's own screen is a laptop; any
-/// other screen is very wide at 21:9 or wider, else a large screen. The raw values stay, so saved
-/// settings keep their kind.
-public enum ScreenKind: String, Codable, CaseIterable, Sendable {
-    case laptop, large, veryWide
+/// The three Overlap settings, the same in every zone and on every display (the owner's request
+/// of 9 December 2026: "make overlap settings global settings somewhere not per zone. and just make
+/// them number inputs as % not presets"). Each is the share of the area of the window behind that
+/// the window in front hides (`WindowLayout.shareEachWay`), in whole percents.
+public struct Overlaps: Codable, Equatable, Sendable {
+    public static let range = 0.0...1.0
+    public static let standard = Overlaps(boats: Double(WindowLayout.boatOverlap), oars: Double(WindowLayout.overlap),
+                                          diagonal: Double(WindowLayout.diagonalOverlap))
 
-    /// A screen at least this many times as wide as high is very wide: 21:9, as the menu says
-    /// (16:9 is 1.78; the screens sold as 21:9 are 2.37 to 2.4, and 32:9 is 3.56).
-    public static let veryWideRatio: CGFloat = 21.0 / 9.0
+    /// How much of each boat the boat in front of it hides (Boat and oars zones).
+    public var boats: Double
+    /// How much of each oar the boat hides (Boat and oars zones).
+    public var oars: Double
+    /// How much of each window the next window hides (Diagonal zones).
+    public var diagonal: Double
 
-    /// `size` is the whole screen, or its usable area when no screen is known (a sample).
-    public init(size: CGSize, isBuiltIn: Bool) {
-        if isBuiltIn {
-            self = .laptop
-        } else if size.height > 0, size.width / size.height >= Self.veryWideRatio {
-            self = .veryWide
-        } else {
-            self = .large
+    public init(boats: Double, oars: Double, diagonal: Double) {
+        self.boats = boats
+        self.oars = oars
+        self.diagonal = diagonal
+    }
+
+    private enum CodingKeys: String, CodingKey { case boats, oars, diagonal }
+
+    /// A value that is not there loads with its default.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        boats = (try? values.decodeIfPresent(Double.self, forKey: .boats)) ?? Self.standard.boats
+        oars = (try? values.decodeIfPresent(Double.self, forKey: .oars)) ?? Self.standard.oars
+        diagonal = (try? values.decodeIfPresent(Double.self, forKey: .diagonal)) ?? Self.standard.diagonal
+    }
+
+    /// Every value inside its range, in whole percents.
+    public func clamped() -> Overlaps {
+        func fit(_ value: Double, _ fallback: Double) -> Double {
+            guard value.isFinite else { return fallback }
+            return (min(max(value, Self.range.lowerBound), Self.range.upperBound) * 100).rounded() / 100
         }
+        return Overlaps(boats: fit(boats, Self.standard.boats), oars: fit(oars, Self.standard.oars),
+                        diagonal: fit(diagonal, Self.standard.diagonal))
+    }
+
+    /// The values that the zones had before the Overlap settings were global: of each, the first
+    /// value that is not the default (Boats and Oars from a Boat and oars zone, Diagonal from
+    /// another zone), else the default.
+    static func gathered(from zones: [Zone]) -> Overlaps {
+        var result = standard
+        let own = zones.compactMap { zone -> MainAndAround? in
+            if case .mainAndAround(let values) = zone.layout { return values }
+            return nil
+        }
+        if let boats = own.map(\.boatOverlap).first(where: { abs($0 - standard.boats) > 0.0001 }) { result.boats = boats }
+        if let oars = own.map(\.overlap).first(where: { abs($0 - standard.oars) > 0.0001 }) { result.oars = oars }
+        if let diagonal = zones.filter({ !$0.isMainAndAround }).compactMap(\.overlap)
+            .first(where: { abs($0 - standard.diagonal) > 0.0001 }) { result.diagonal = diagonal }
+        return result
     }
 }
 
@@ -209,15 +251,19 @@ public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
 /// not take it, and its edge sat in the wrong place); an app's own switch now swaps the width and
 /// the height of any size (`ZoneApp.flipped`). A saved Tall loads as Small.
 public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
-    case extraSmall, small, medium, large, extraLarge
+    /// XX Small and XX Large were added on 9 December 2026 (the owner's request: "more sizes").
+    /// The raw values of the others stay, so saved choices keep their size.
+    case xxSmall, extraSmall, small, medium, large, extraLarge, xxLarge
 
     public var size: CGSize {
         switch self {
+        case .xxSmall: CGSize(width: 640, height: 520)
         case .extraSmall: CGSize(width: 768, height: 576)
         case .small: CGSize(width: 960, height: 680)
         case .medium: CGSize(width: 1152, height: 768)
         case .large: CGSize(width: 1280, height: 800)
         case .extraLarge: CGSize(width: 1440, height: 860)
+        case .xxLarge: CGSize(width: 1600, height: 940)
         }
     }
 
@@ -329,23 +375,16 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
     /// Diagonal only: whether the first window is the lowest or the highest (UI: Window sort
     /// order). Main and around has its own (`MainAndAround.firstBoat`).
     public var firstPlace: FirstPlace
-    /// Diagonal only: how much of each window lies over the last one, 0 to 1 (UI: Diagonal
-    /// overlap). Nil is the default (`WindowLayout.diagonalOverlap`). It is not the Overlap of
-    /// Boat and oars (`MainAndAround.overlap`).
+    /// The Diagonal overlap that a zone had before the Overlap settings were global
+    /// (`ArrangeSetup.overlaps`). Read only once, to move it there; `normalized` then clears it.
     public var overlap: Double?
 
-    /// The Diagonal overlap in use: the person's choice, else the default.
-    public var shownOverlap: Double { overlap ?? Double(WindowLayout.diagonalOverlap) }
-
-    /// Boat and oars only: the settings that a kind of display has for itself, by the kind's raw
-    /// value (`ScreenKind`). A kind with no entry has the zone's own (`layout`), "All displays".
-    public var screens: [String: MainAndAround] = [:]
-
-    /// The Boat and oars settings on a kind of display: its own, else the zone's. Nil for a zone
-    /// with another layout.
-    public func values(on kind: ScreenKind?) -> MainAndAround? {
+    /// The Boat and oars settings. Nil for a zone with another layout. A kind of display had
+    /// settings of its own before (`screens`, removed at the owner's request of 9 December 2026);
+    /// a saved value of them is not read.
+    public var values: MainAndAround? {
         guard case .mainAndAround(let values) = layout else { return nil }
-        return kind.flatMap { screens[$0.rawValue] } ?? values
+        return values
     }
 
     public init(id: String, name: String, anchor: ZoneAnchor, room: ZoneRoom = .wholeScreen,
@@ -365,10 +404,10 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, anchor, room, layout, spacing, takes, otherAppsSize, apps, firstPlace, screens, overlap
+        case id, name, anchor, room, layout, spacing, takes, otherAppsSize, apps, firstPlace, overlap
     }
 
-    /// The settings for kinds of display are saved only when there are some.
+    /// The Diagonal overlap of before is saved only when there is one.
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)
@@ -381,7 +420,6 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
         try values.encode(otherAppsSize, forKey: .otherAppsSize)
         try values.encode(apps, forKey: .apps)
         try values.encode(firstPlace, forKey: .firstPlace)
-        if !screens.isEmpty { try values.encode(screens, forKey: .screens) }
         try values.encodeIfPresent(overlap, forKey: .overlap)
     }
 
@@ -398,7 +436,6 @@ public struct Zone: Codable, Equatable, Sendable, Identifiable {
         otherAppsSize = try values.decode(ZoneWindowSize.self, forKey: .otherAppsSize)
         apps = try values.decode([ZoneApp].self, forKey: .apps)
         firstPlace = (try? values.decodeIfPresent(FirstPlace.self, forKey: .firstPlace)) ?? .bottom
-        screens = (try? values.decodeIfPresent([String: MainAndAround].self, forKey: .screens)) ?? [:]
         overlap = try? values.decodeIfPresent(Double.self, forKey: .overlap)
     }
 
@@ -421,17 +458,44 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     /// default. `normalized` gives it to every zone (`Zone.otherAppsSize`).
     public var otherAppsSize: ZoneWindowSize?
     /// Boat or oar for an app that no zone lists, in a Boat and oars zone (the owner's request of
-    /// 4 December 2026, in Other apps). Nil is automatic: an app of the large kind (the document
-    /// shape) is a boat and every other app is an oar. A setup saved before has none.
+    /// 4 December 2026, in Other apps). Nil is Oar, the default. There is no Automatic choice any
+    /// more (the owner's request of 9 December 2026: "remove the automatic thing i think it gets
+    /// confusing"): before, nil made an app of the large kind (the document shape) a boat.
     public var otherAppsRole: AppRole?
 
+    /// Boat or oar for an app that no zone lists: the person's choice, else Oar.
+    public var roleForOtherApps: AppRole { otherAppsRole ?? .around }
+    /// The limits of the five sizes that the person changed on the Sizes page (the owner's
+    /// request of 9 December 2026). Nil is the built-in limits, so a person who never changed
+    /// them gets a later default. A setup saved before has none.
+    public var sizes: WindowSizes?
+    /// The three Overlap settings, the same in every zone (the owner's request of 9 December
+    /// 2026). Nil is the defaults. A setup saved before has none: `normalized` takes the values
+    /// that its zones had (`Overlaps.gathered`).
+    public var overlaps: Overlaps?
+    /// The apps that the person took out of every list (the − button, the Delete key). They go to
+    /// the zone for other apps, not to the zone of their kind (the owner's report of 9 December
+    /// 2026: removed apps did not follow Other apps, as the Zones tab says they do). An app that
+    /// a zone lists again leaves this list (`normalized`). Nil when there are none.
+    public var followsOtherApps: [String]?
+
     public init(zones: [Zone], version: Int = ArrangeSetup.version, otherAppsSize: ZoneWindowSize? = nil,
-                otherAppsRole: AppRole? = nil) {
+                otherAppsRole: AppRole? = nil, sizes: WindowSizes? = nil, overlaps: Overlaps? = nil,
+                followsOtherApps: [String]? = nil) {
         self.version = version
         self.zones = zones
         self.otherAppsSize = otherAppsSize
         self.otherAppsRole = otherAppsRole
+        self.sizes = sizes
+        self.overlaps = overlaps
+        self.followsOtherApps = followsOtherApps
     }
+
+    /// The Overlap settings in use: the person's, else the defaults.
+    public var overlapsInUse: Overlaps { overlaps ?? .standard }
+
+    /// The limits of the five sizes in use: the person's, else the built-in ones.
+    public var windowSizes: WindowSizes { sizes ?? .standard }
 
     /// The size for other apps in use: the person's choice, else the built-in one.
     public var sizeForOtherApps: ZoneWindowSize { otherAppsSize ?? .usual }
@@ -499,6 +563,15 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         if let chosen = result.otherAppsSize, chosen == .usual || !ZoneWindowSize.steps.contains(chosen) {
             result.otherAppsSize = nil
         }
+        // Oar is the default, so it is saved as no choice.
+        if result.otherAppsRole == .around { result.otherAppsRole = nil }
+        // The built-in limits are saved as no choice.
+        result.sizes = result.sizes?.normalized()
+        if result.sizes?.limits.isEmpty == true { result.sizes = nil }
+        // The Overlap settings are global. A setup from before takes the values of its zones once;
+        // the zones' own values are then cleared, so they are not read again.
+        let overlaps = (result.overlaps ?? Overlaps.gathered(from: result.zones)).clamped()
+        result.overlaps = overlaps == .standard ? nil : overlaps
         let size = result.sizeForOtherApps
 
         var seenIDs = Set<String>()
@@ -510,25 +583,10 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
         for index in result.zones.indices {
             result.zones[index].takes = result.zones[index].takes.filter { seenKinds.insert($0).inserted }
             result.zones[index].otherAppsSize = size
-            // A Diagonal zone's own overlap stays in its range; the default is saved as no choice.
-            if let overlap = result.zones[index].overlap {
-                let usual = Double(WindowLayout.diagonalOverlap)
-                let fit = overlap.isFinite ? min(max(overlap, 0), 1) : usual
-                let isOwn = !result.zones[index].isMainAndAround && abs(fit - usual) > 0.0001
-                result.zones[index].overlap = isOwn ? fit : nil
-            }
-            // A kind of display keeps its own Boat and oars settings only while they are not the
-            // zone's own, and only in a Boat and oars zone.
-            if case .mainAndAround(let own) = result.zones[index].layout {
-                var kept: [String: MainAndAround] = [:]
-                for kind in ScreenKind.allCases {
-                    if let values = result.zones[index].screens[kind.rawValue]?.clamped, values != own.clamped {
-                        kept[kind.rawValue] = values
-                    }
-                }
-                result.zones[index].screens = kept
-            } else {
-                result.zones[index].screens = [:]
+            // The zones' own Overlap values are in `overlaps` now.
+            result.zones[index].overlap = nil
+            if case .mainAndAround(let values) = result.zones[index].layout {
+                result.zones[index].layout = .mainAndAround(values.withoutOverlaps)
             }
             result.zones[index].apps = result.zones[index].apps.filter {
                 seenApps.insert($0.bundleIdentifier.lowercased()).inserted
@@ -548,6 +606,11 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
             let target = result.zones.firstIndex(where: \.isMainAndAround) ?? result.zones.count - 1
             result.zones[target].takes.insert(.other)
         }
+        // An app that a zone lists does not follow Other apps; each app once.
+        let follows = (result.followsOtherApps ?? []).filter {
+            !$0.isEmpty && seenApps.insert($0.lowercased()).inserted
+        }
+        result.followsOtherApps = follows.isEmpty ? nil : follows
         return result
     }
 

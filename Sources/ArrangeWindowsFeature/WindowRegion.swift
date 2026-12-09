@@ -47,35 +47,63 @@ public enum AppShape: String, CaseIterable, Sendable {
 }
 
 extension ZoneWindowSize {
-    /// The template for a size (UI: Extra small to Extra large): a share of the screen between
-    /// a least and a largest size, so one choice scales on every screen. The five are on one
-    /// line (the owner's request of 2 December 2026: "equidistance from each other", squarer when
-    /// small and wider when large; before, they came from separate app rules and the steps were
-    /// uneven). From Extra small to Extra large, in four equal steps:
-    /// - the width goes from 32% to 68% of the screen's width (9 points of share a step), at
-    ///   least 660 to 1260 points (150 a step) and at most 1000 to 1800 (200 a step);
-    /// - the height goes from 49% to 81.5% of the height of the owner's 2560 × 1440 screen
-    ///   (about 109 points a step there), which gives each size one shape, width to height:
-    ///   1.25, 1.38, 1.47, 1.54 and 1.6. Every screen uses those shapes.
-    /// On that screen: 819 × 655, 1050 × 763, 1280 × 872, 1510 × 980, 1741 × 1089. Medium stays
-    /// where the owner put it (50%), and the ends are close to the chat and browser rules that
-    /// Extra small and Extra large were. A tall window takes one of the five with its width and
-    /// height swapped (`ZoneApp.flipped`).
-    public var rule: SizeRule {
-        guard let step = Self.steps.firstIndex(of: self) else { return AppShape.tallList.rule }
-        let t = CGFloat(step) / CGFloat(Self.steps.count - 1)
-        let width = 0.32 + (0.68 - 0.32) * t
-        let height = 0.49 + (0.815 - 0.49) * t
-        let reference = AppProfiles.referenceArea
-        let ratio = (width * reference.width) / (height * reference.height)
-        let minWidth = 660 + (1260 - 660) * t
-        let maxWidth = 1000 + (1800 - 1000) * t
-        return SizeRule(width: width, height: height, minWidth: minWidth, maxWidth: maxWidth,
-                        minHeight: (minWidth / ratio).rounded(), maxHeight: (maxWidth / ratio).rounded(),
+    /// The template for a size (UI: Extra small to Extra large): a share of the screen, with a
+    /// largest size in points (the owner's request of 9 December 2026: "a % based size but then
+    /// with some hard maximums"). From X Small to X Large, in four equal steps (XX Small and XX Large one more step each way, see `stepFraction`):
+    /// - at most 40% to 80% of the screen's width (10 points of share a step) and 60% to 88% of
+    ///   its height (7 a step);
+    /// - at most the size on the owner's 2560 × 1440 screen, which stays as it was: 819 × 655,
+    ///   1050 × 763, 1280 × 872, 1510 × 980, 1741 × 1089 (32% to 68% of its width, 49% to 81.5%
+    ///   of its height).
+    /// Each size keeps one shape, width to height, on every screen: 1.25, 1.38, 1.47, 1.54 and
+    /// 1.6. The window is the largest of that shape inside those limits. So a screen of 2560 or
+    /// more (also an ultrawide or a 6K screen) gets the sizes in points, and a smaller one the
+    /// shares: on a 13-inch laptop 588 × 470 to 1176 × 736, on 1920 × 1000 766 × 612 to
+    /// 1407 × 880. Before, each size also had a least width (660 to 1260): on the laptop that
+    /// made Extra large 86% of the width, and on 1080p it stayed 68% (the owner's report). An
+    /// app's own least width still counts (`AppProfiles.rule`). A tall window takes one of the
+    /// five with its width and height swapped (`ZoneApp.flipped`).
+    public var rule: SizeRule { rule(standardLimit) }
+
+    /// The size's rule with the person's limits (the Sizes page, `WindowSizes`): its share of the
+    /// screen's width, its share of the height (`SizeLimit.heightShare`) and its largest size, in
+    /// the size's own shape.
+    public func rule(_ limit: SizeLimit) -> SizeRule {
+        let ratio = shape
+        let largest = CGFloat(limit.largestWidth)
+        return SizeRule(width: CGFloat(limit.share), height: CGFloat(limit.heightShare), minWidth: 0,
+                        maxWidth: largest, minHeight: 0, maxHeight: (largest / ratio).rounded(),
                         ratios: ratio...ratio)
     }
 
-    /// The five sizes that go up in step, Extra small to Extra large.
+    /// The built-in limits: 40% to 80% of the screen's width, and the size on the owner's 2560
+    /// screen as the largest.
+    public var standardLimit: SizeLimit {
+        let t = Self.stepFraction(self)
+        let largest = ((0.32 + (0.68 - 0.32) * t) * AppProfiles.referenceArea.width).rounded()
+        return SizeLimit(share: 0.40 + 0.40 * t, largestWidth: Double(largest))
+    }
+
+    /// The size's shape, width to height: 1.25 for Extra small to 1.6 for Extra large. It is the
+    /// shape of the size on the owner's 2560 screen, and the person does not change it.
+    public var shape: CGFloat {
+        let t = Self.stepFraction(self)
+        let reference = AppProfiles.referenceArea
+        let width = ((0.32 + (0.68 - 0.32) * t) * reference.width).rounded()
+        let height = ((0.49 + (0.815 - 0.49) * t) * reference.height).rounded()
+        return width / height
+    }
+
+    /// 0 for X Small to 1 for X Large, in steps of a quarter. XX Small (-0.25) and XX Large
+    /// (1.25) are one more step on the same line (the owner's request of 9 December 2026: "more
+    /// sizes"), so the five sizes before keep their limits: 30% and 90% of the screen's width,
+    /// and 589 × 546 and 1971 × 1197 on the owner's 2560 screen.
+    static func stepFraction(_ size: ZoneWindowSize) -> CGFloat {
+        let index = steps.firstIndex(of: size) ?? 2
+        return CGFloat(index - 1) / 4
+    }
+
+    /// The seven sizes that go up in step, XX Small to XX Large.
     public static let steps: [ZoneWindowSize] = allCases
 
     /// The size nearest to an app shape: the size that the menu of an app's row shows when the
@@ -98,6 +126,70 @@ extension ZoneWindowSize {
     }
 }
 
+/// The person's limits for one of the five sizes (the Sizes page; the owner's request of
+/// 9 December 2026). The window is the largest of the size's shape inside both.
+public struct SizeLimit: Codable, Equatable, Sendable {
+    /// The largest share of the screen's width, from 20% to 100%.
+    public var share: Double
+    /// The largest width in points; the largest height follows from the size's shape.
+    public var largestWidth: Double
+
+    public static let shareRange: ClosedRange<Double> = 0.2...1
+    public static let widthRange: ClosedRange<Double> = 400...4000
+
+    public init(share: Double, largestWidth: Double) {
+        self.share = share
+        self.largestWidth = largestWidth
+    }
+
+    /// The largest share of the screen's height, from the share of its width: 60% for 40% up to
+    /// 88% for 80%, as the built-in sizes have, and never more than the whole height.
+    public var heightShare: Double { min(0.32 + 0.7 * share, 1) }
+
+    /// Inside the ranges, the share in whole percents and the width in whole points.
+    func clamped() -> SizeLimit {
+        let share = share.isFinite ? (min(max(share, Self.shareRange.lowerBound), Self.shareRange.upperBound) * 100).rounded() / 100 : 0.5
+        let width = largestWidth.isFinite ? min(max(largestWidth, Self.widthRange.lowerBound), Self.widthRange.upperBound).rounded() : 1280
+        return SizeLimit(share: share, largestWidth: width)
+    }
+}
+
+/// The limits of the five sizes: the person's own, else the built-in ones (`standardLimit`).
+/// Saved with the zones (`ArrangeSetup.sizes`), by the size's raw value.
+public struct WindowSizes: Codable, Equatable, Sendable {
+    /// Only the sizes that the person changed.
+    public var limits: [String: SizeLimit]
+
+    public init(limits: [String: SizeLimit] = [:]) {
+        self.limits = limits
+    }
+
+    public static let standard = WindowSizes()
+
+    public func limit(for size: ZoneWindowSize) -> SizeLimit {
+        limits[size.rawValue] ?? size.standardLimit
+    }
+
+    public func rule(for size: ZoneWindowSize) -> SizeRule {
+        size.rule(limit(for: size))
+    }
+
+    /// Sets one size's limits; the built-in ones are saved as no choice.
+    public mutating func set(_ limit: SizeLimit, for size: ZoneWindowSize) {
+        let fit = limit.clamped()
+        limits[size.rawValue] = fit == size.standardLimit.clamped() ? nil : fit
+    }
+
+    /// Only known sizes, inside their ranges, and none equal to the built-in limits.
+    func normalized() -> WindowSizes {
+        var result = WindowSizes()
+        for size in ZoneWindowSize.steps {
+            if let limit = limits[size.rawValue] { result.set(limit, for: size) }
+        }
+        return result
+    }
+}
+
 /// How an app's windows are sized on a screen, at the user's request: a share of the screen's
 /// width and of its height, kept between a least and a largest size in points, and between a
 /// narrowest and a widest shape. So a larger screen never gives a smaller window: one rule
@@ -116,14 +208,21 @@ public struct SizeRule: Sendable, Equatable {
     public func size(on screen: CGSize) -> CGSize {
         // An ultrawide's extra width is room, not size: its width counts as far as a 16:9-ish
         // screen of its height (`shapeWidth`).
-        var w = min(max(width * WindowLayout.shapeWidth(of: screen), minWidth), maxWidth)
-        var h = min(max(height * screen.height, minHeight), maxHeight)
+        var w = min(width * WindowLayout.shapeWidth(of: screen), maxWidth)
+        var h = min(height * screen.height, maxHeight)
+        // The largest window of the shape inside the shares and the largest size: a box too wide
+        // gets narrower, one too tall gets shorter.
         if w / h > ratios.upperBound {
-            // Too wide: taller first, then narrower.
-            h = min(w / ratios.upperBound, maxHeight)
-            if w / h > ratios.upperBound { w = max(h * ratios.upperBound, minWidth) }
+            w = h * ratios.upperBound
         } else if w / h < ratios.lowerBound {
             h = w / ratios.lowerBound
+        }
+        // Then the least size (an app's least width, a tall list's least size): a window made
+        // wider for it gets taller too, as far as its largest height, to keep its shape.
+        if h < minHeight { h = minHeight }
+        if w < minWidth {
+            w = minWidth
+            if w / h > ratios.upperBound { h = min(w / ratios.upperBound, max(maxHeight, h)) }
         }
         return CGSize(width: min(w, screen.width).rounded(), height: min(h, screen.height).rounded())
     }
@@ -187,21 +286,22 @@ public enum AppProfiles {
         return shape(for: app) == .browser ? .large : nil
     }
 
-    /// A size on its side: the five sizes with the width and the height swapped. When the largest
-    /// of them is higher than the screen, the five heights go up in equal steps from the smallest
-    /// (or the screen's height) to the screen's height, so each size is still another height
+    /// A size on its side: the sizes with the width and the height swapped. When the largest
+    /// of them is higher than the screen, the heights go up in equal steps from X Small's
+    /// (or the screen's height) to the screen's height at XX Large, with XX Small one step below, so each size is still another height
     /// (the owner's report of 6 December 2026: on the laptop Medium, Large and Extra large were
     /// all as high as the screen, and the choice changed nothing). Each keeps its shape, so a
     /// lower window is also narrower. The app's least width is applied after this (`size`).
-    public static func flippedSize(_ step: ZoneWindowSize, screen: CGSize) -> CGSize {
-        let size = step.rule.size(on: screen)
-        let steps = ZoneWindowSize.steps
-        guard let index = steps.firstIndex(of: step), let first = steps.first, let last = steps.last,
-              last.rule.size(on: screen).width > screen.height else {
+    public static func flippedSize(_ step: ZoneWindowSize, screen: CGSize, sizes: WindowSizes = .standard) -> CGSize {
+        let size = sizes.rule(for: step).size(on: screen)
+        // From X Small (its height as before) to the screen's height at XX Large, in five equal
+        // steps, and XX Small one step below X Small (seven sizes since 9 December 2026).
+        guard let index = ZoneWindowSize.steps.firstIndex(of: step),
+              sizes.rule(for: .xxLarge).size(on: screen).width > screen.height else {
             return CGSize(width: size.height, height: size.width)
         }
-        let lowest = min(first.rule.size(on: screen).width, screen.height)
-        let height = (lowest + (screen.height - lowest) * CGFloat(index) / CGFloat(steps.count - 1)).rounded()
+        let lowest = min(sizes.rule(for: .extraSmall).size(on: screen).width, screen.height)
+        let height = (lowest + (screen.height - lowest) * CGFloat(index - 1) / 5).rounded()
         return CGSize(width: (size.height * height / size.width).rounded(), height: height)
     }
 
@@ -225,10 +325,11 @@ public enum AppProfiles {
     /// The rule for an app: the template the person chose for it (`ZoneWindowSize.rule`), else
     /// its shape's, or the template of its zone's size for other apps; its least width raised to what
     /// shows its main panes (`compactWidths`, `leastWidths`).
-    public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, size chosen: ZoneWindowSize? = nil) -> SizeRule {
+    public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, size chosen: ZoneWindowSize? = nil,
+                            sizes: WindowSizes = .standard) -> SizeRule {
         // An app with no shape gets the same template as an app with that size chosen, so
         // "Medium" in the size menu is one size (it was a share of a fixed size before).
-        var rule = (chosen ?? usualSize(for: app) ?? otherAppsSize).rule
+        var rule = sizes.rule(for: chosen ?? usualSize(for: app) ?? otherAppsSize)
         if let id = app.bundleIdentifier {
             for list in [compactWidths, leastWidths] {
                 if let least = AppProfiles.match(id, in: list) {
@@ -245,15 +346,16 @@ public enum AppProfiles {
     /// side panel shows rather than hides just below it.
     /// With `flipped` (nil: the app's own, `usualFlipped`), see `flippedSize`.
     public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, chosen: ZoneWindowSize? = nil,
-                            flipped: Bool? = nil, screen: CGSize = referenceArea) -> CGSize {
+                            flipped: Bool? = nil, screen: CGSize = referenceArea,
+                            sizes: WindowSizes = .standard) -> CGSize {
         if flipped ?? usualFlipped(for: app) {
             let least = app.bundleIdentifier.map { id in
                 [compactWidths, leastWidths].compactMap { AppProfiles.match(id, in: $0) }.max() ?? 0
             } ?? 0
-            let size = flippedSize(chosen ?? usualSize(for: app) ?? otherAppsSize, screen: screen)
+            let size = flippedSize(chosen ?? usualSize(for: app) ?? otherAppsSize, screen: screen, sizes: sizes)
             return CGSize(width: min(max(size.width, least), screen.width), height: size.height)
         }
-        let rule = rule(for: app, otherAppsSize: otherAppsSize, size: chosen)
+        let rule = rule(for: app, otherAppsSize: otherAppsSize, size: chosen, sizes: sizes)
         var size = rule.size(on: screen)
         if let id = app.bundleIdentifier, let pane = AppProfiles.match(id, in: paneWidths),
            size.width < pane, size.width >= pane * 0.95, pane <= rule.maxWidth, pane <= screen.width {
@@ -279,14 +381,6 @@ public enum AppProfiles {
     public static func isHull(_ app: AppInfo) -> Bool {
         shape(for: app) == .document
     }
-
-    /// An app whose windows always go round the hull, and never become the hull when no hull
-    /// app is open (the user's request for Finder).
-    public static func isNeverHull(_ app: AppInfo) -> Bool {
-        app.bundleIdentifier.flatMap { AppProfiles.match($0, in: neverHulls) } ?? false
-    }
-
-    static let neverHulls: [String: Bool] = ["com.apple.finder": true]
 
     static let knownShapes: [String: AppShape] = [
         "com.apple.reminders": .tallList, "com.culturedcode.ThingsMac": .tallList,

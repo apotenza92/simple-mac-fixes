@@ -2,16 +2,17 @@ import CoreGraphics
 import Foundation
 
 // The words the Zones window shows, in plain language: no engine names (hull, satellite,
-// category, bundle). One word for one item, as in the design's naming table. The owner named the
-// Main and around layout Boat and oars (after Siracusa's boat): a main window is a boat, a window
-// round it an oar ("Boat 1", "Oar 1").
+// category, bundle). One word for one item, as in the design's naming table. The person sees the
+// Main and around layout as Centre and around (the owner's choice of 9 December 2026, in place of
+// Boat and oars): a main window is a centre window, a window round it is around ("Centre 1",
+// "Around 1.1").
 
 extension AppRole {
     /// The heading of the column.
     public var title: String {
         switch self {
-        case .main: "Boats"
-        case .around: "Oars"
+        case .main: "Centre"
+        case .around: "Around"
         }
     }
 }
@@ -64,11 +65,13 @@ extension ZoneWindowSize {
     /// The name in the size menu of an app's row.
     public var title: String {
         switch self {
-        case .extraSmall: "Extra small"
+        case .xxSmall: "XX Small"
+        case .extraSmall: "X Small"
         case .small: "Small"
         case .medium: "Medium"
         case .large: "Large"
-        case .extraLarge: "Extra large"
+        case .extraLarge: "X Large"
+        case .xxLarge: "XX Large"
         }
     }
 }
@@ -82,7 +85,7 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .diagonal: "Diagonal"
-        case .mainAndAround: "Boat and oars"
+        case .mainAndAround: "Centre and around"
         }
     }
 
@@ -90,7 +93,7 @@ public enum ZoneLayoutKind: String, CaseIterable, Sendable {
     public var shortTitle: String {
         switch self {
         case .diagonal: "Diagonal"
-        case .mainAndAround: "Boat + oars"
+        case .mainAndAround: "Centre + around"
         }
     }
 }
@@ -100,44 +103,6 @@ extension ZoneLayout {
         switch self {
         case .cornerSteps, .diamond, .diagonal: .diagonal
         case .mainAndAround: .mainAndAround
-        }
-    }
-}
-
-extension ScreenKind {
-    /// The name in the display menu of the Zones window, with the displays that the kind covers.
-    public var title: String {
-        switch self {
-        case .laptop: "Laptop screen"
-        case .large: "Screens < 21:9"
-        case .veryWide: "Screens ≥ 21:9"
-        }
-    }
-
-    /// The short name, for a sentence.
-    public var shortTitle: String {
-        switch self {
-        case .laptop: "the laptop screen"
-        case .large: "screens narrower than 21:9"
-        case .veryWide: "screens of 21:9 or wider"
-        }
-    }
-
-    /// The sentence that says this kind has settings of its own.
-    public var hasOwnSettings: String {
-        switch self {
-        case .laptop: "The laptop screen has settings of its own."
-        case .large: "Screens narrower than 21:9 have settings of their own."
-        case .veryWide: "Screens of 21:9 or wider have settings of their own."
-        }
-    }
-
-    /// The screen that the preview shows for the kind.
-    public var previewScreen: ZonePreviewScreen {
-        switch self {
-        case .laptop: .laptop
-        case .large: .largeScreen
-        case .veryWide: .veryWideScreen
         }
     }
 }
@@ -192,7 +157,7 @@ extension FirstPlace {
         }
     }
 
-    /// The name beside "First boat" or "First window" in the Zones tab.
+    /// The name beside "First window" in the Zones tab.
     public var shortTitle: String {
         switch self {
         case .top: "At the top"
