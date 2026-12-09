@@ -240,6 +240,60 @@ final class ArrangeSetupTests: XCTestCase {
         }
     }
 
+    // MARK: Sizes
+
+    /// The Sizes page: the person's limits for a size change the planner's size for it, and the
+    /// built-in limits are saved as no choice.
+    func testTheSizesPageChangesTheSizes() throws {
+        var model = ZoneEditorModel(setup: .standard)
+        let laptop = AppProfiles.compactArea
+        let other = AppInfo(bundleIdentifier: "com.example.other", category: nil, isBrowser: false)
+        let before = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: laptop).size
+        XCTAssertEqual(before, ZoneWindowSize.small.rule.size(on: laptop))
+
+        // Small up to 70% of the screen: wider on the laptop, the same on the 2560 screen.
+        model.setLimit(SizeLimit(share: 0.7, largestWidth: 1050), for: .small)
+        XCTAssertNotNil(model.setup.sizes)
+        let wider = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: laptop).size
+        // 70% of the width is 1029; 81% of the height (721) in Small's shape is 992.
+        XCTAssertEqual(wider.width, 992)
+        XCTAssertGreaterThan(wider.width, before.width)
+        XCTAssertEqual(PlanApp(info: other, zones: AppZones(setup: model.setup), screen: AppProfiles.referenceArea).size,
+                       CGSize(width: 1050, height: 763))
+        // A larger largest size: larger on the 2560 screen, in the same shape.
+        model.setLimit(SizeLimit(share: 0.7, largestWidth: 1400), for: .small)
+        let large = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: AppProfiles.referenceArea).size
+        XCTAssertEqual(large.width, 1400)
+        XCTAssertEqual(large.width / large.height, ZoneWindowSize.small.shape, accuracy: 0.01)
+
+        // Back to the built-in limits: saved as no choice, so the setup is the standard one.
+        model.setLimit(ZoneWindowSize.small.standardLimit, for: .small)
+        XCTAssertNil(model.setup.sizes)
+        XCTAssertEqual(model.setup, .standard)
+        model.setLimit(SizeLimit(share: 0.9, largestWidth: 2000), for: .large)
+        model.restoreDefaultSizes()
+        XCTAssertEqual(model.setup, .standard)
+    }
+
+    /// Limits outside their ranges come back inside them, and a setup saved with limits loads
+    /// with them; a setup saved before has none.
+    func testSizesAreKeptInTheirRangesAndSaved() throws {
+        var setup = ArrangeSetup.standard
+        setup.sizes = WindowSizes(limits: ["small": SizeLimit(share: 3, largestWidth: 50),
+                                           "medium": ZoneWindowSize.medium.standardLimit,
+                                           "huge": SizeLimit(share: 0.5, largestWidth: 1000)])
+        let normalized = setup.normalized()
+        XCTAssertEqual(normalized.sizes, WindowSizes(limits: ["small": SizeLimit(share: 1, largestWidth: 400)]))
+        let data = try JSONEncoder().encode(normalized)
+        XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), normalized)
+        // A share of the whole width never takes more than the whole height.
+        XCTAssertEqual(SizeLimit(share: 1, largestWidth: 4000).heightShare, 1)
+        // The built-in limits give the sizes as they were.
+        for size in ZoneWindowSize.steps {
+            XCTAssertEqual(WindowSizes.standard.rule(for: size), size.rule)
+        }
+    }
+
     func testSavingStandardRemovesTheKey() throws {
         let defaults = try defaults()
         var setup = ArrangeSetup.standard
@@ -478,9 +532,11 @@ final class ArrangeSetupTests: XCTestCase {
     func testMainAndAroundValuesStayInRange() {
         var setup = ArrangeSetup.standard
         setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: 2, aroundShare: .nan))
-        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 1.0, aroundShare: 0.75)))
+        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(aroundShare: 0.75)))
+        XCTAssertEqual(setup.normalized().overlaps?.oars, 1.0)
         setup.zones[4].layout = .mainAndAround(MainAndAround(overlap: -1, aroundShare: 0))
-        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(overlap: 0, aroundShare: 0.05)))
+        XCTAssertEqual(setup.normalized().zones[4].layout, .mainAndAround(MainAndAround(aroundShare: 0.05)))
+        XCTAssertEqual(setup.normalized().overlaps?.oars, 0)
     }
 
     func testNormalizingChangesNothingTwice() {

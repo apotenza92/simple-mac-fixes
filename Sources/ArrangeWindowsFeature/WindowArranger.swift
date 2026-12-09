@@ -103,7 +103,7 @@ public final class WindowArranger: @unchecked Sendable {
             // The screens at the same time, each with its own layout and fix-ups.
             DispatchQueue.concurrentPerform(iterations: screens.count) { index in
                 let screen = screens[index]
-                Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, kind: screen.kind, gap: gap,
+                Self.arrange(apps: screen.apps, setup: zones.setup, area: screen.area, gap: gap,
                              screenBounds: screen.bounds,
                              electron: electron, run: run,
                              focus: Focus(app: front, window: focused, ownWindow: ownWindow),
@@ -129,7 +129,7 @@ public final class WindowArranger: @unchecked Sendable {
         queue.async {
             DispatchQueue.concurrentPerform(iterations: screens.count) { index in
                 let screen = screens[index]
-                Self.arrange(apps: screen.apps, setup: setup, area: screen.area, kind: screen.kind, gap: gap,
+                Self.arrange(apps: screen.apps, setup: setup, area: screen.area, gap: gap,
                              screenBounds: screen.bounds, electron: electron, run: run,
                              focus: Focus(app: nil, window: nil, ownWindow: nil), follow: record)
             }
@@ -147,12 +147,12 @@ public final class WindowArranger: @unchecked Sendable {
     /// The windows that the last arrange placed, by window number (`followDock`).
     private static let arranged = OSAllocatedUnfairLock<[CGWindowID: Placed]>(initialState: [:])
 
-    /// Each screen (in Accessibility coordinates) with its usable area, its kind and the apps
+    /// Each screen (in Accessibility coordinates) with its usable area and the apps
     /// whose windows an arrange moves: every app that shows in the Dock and is not hidden, or
     /// only the apps of `only`.
     @MainActor
     private static func screens(zones: AppZones, main: NSScreen, only: Set<pid_t>? = nil)
-        -> [(bounds: CGRect, area: CGRect, kind: ScreenKind, apps: [RunningApp])] {
+        -> [(bounds: CGRect, area: CGRect, apps: [RunningApp])] {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let browsers = Self.browsers()
         let running = NSWorkspace.shared.runningApplications
@@ -170,10 +170,7 @@ public final class WindowArranger: @unchecked Sendable {
                 RunningApp(pid: app.processIdentifier, facts: PlanApp(info: info, zones: zones, screen: area.size),
                            bundle: info.bundleIdentifier)
             }
-            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            let kind = ScreenKind(size: screen.frame.size,
-                                  isBuiltIn: number.map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false)
-            return (bounds, area, kind, apps)
+            return (bounds, area, apps)
         }
     }
 
@@ -233,7 +230,7 @@ public final class WindowArranger: @unchecked Sendable {
         }
     }
 
-    private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, kind: ScreenKind, gap: CGFloat,
+    private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, gap: CGFloat,
                                 screenBounds: CGRect,
                                 electron: Set<pid_t>, run: Int, focus: Focus, again: Bool = true,
                                 startedAt: Date = Date(), follow: [CGWindowID: Placed]? = nil) {
@@ -246,6 +243,7 @@ public final class WindowArranger: @unchecked Sendable {
         // (`followUp`). Read once here, not for each window.
         let known = KeptSizeStore.shared.sizes()
         let fixed = KeptSizeStore.shared.fixedSides()
+        let least = KeptSizeStore.shared.leastSides()
         var found: [Window] = []
         var entries: [PlanEntry] = []
         var requested: [ObjectIdentifier: Asked] = [:]
@@ -260,7 +258,8 @@ public final class WindowArranger: @unchecked Sendable {
                                          depth: window.depth,
                                          keptSize: KeptSizeStore.kept(asked: app.facts.size,
                                                                       learnt: KeptSizeStore.key(app: app.bundle, asked: app.facts.size).flatMap { known[$0] },
-                                                                      fixed: app.bundle.flatMap { fixed[$0] }),
+                                                                      fixed: app.bundle.flatMap { fixed[$0] },
+                                                                      least: app.bundle.flatMap { least[$0] }),
                                          app: app.facts))
                 requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size, bundle: app.bundle)
             }
@@ -268,7 +267,7 @@ public final class WindowArranger: @unchecked Sendable {
         timing.mark("read windows")
         // The zone of the window in use comes in front of the other zones.
         let front = focus.window.flatMap { window in found.firstIndex { CFEqual($0.element, window) } }
-        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, kind: kind, setup: setup, front: front)
+        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front)
         timing.mark("layout")
         var plans = plan.targets.map { target in
             (element: found[target.id].element, pid: found[target.id].pid, frame: target.frame,
@@ -296,7 +295,7 @@ public final class WindowArranger: @unchecked Sendable {
         if follow != nil {
             // Nothing is raised, and the app in use stays in use.
             followUp(plans, requested: requested, area: area, run: run, again: again,
-                     redo: { arrange(apps: apps, setup: setup, area: area, kind: kind, gap: gap, screenBounds: screenBounds,
+                     redo: { arrange(apps: apps, setup: setup, area: area, gap: gap, screenBounds: screenBounds,
                                      electron: electron, run: run, focus: focus, again: false, follow: arranged.withLock { $0 }) })
             return
         }
@@ -315,7 +314,7 @@ public final class WindowArranger: @unchecked Sendable {
         focus.restore()
         timing.save()
         followUp(plans, requested: requested, area: area, run: run, again: again,
-                 redo: { arrange(apps: apps, setup: setup, area: area, kind: kind, gap: gap, screenBounds: screenBounds, electron: electron,
+                 redo: { arrange(apps: apps, setup: setup, area: area, gap: gap, screenBounds: screenBounds, electron: electron,
                                  run: run, focus: focus, again: false, follow: nil) })
     }
 

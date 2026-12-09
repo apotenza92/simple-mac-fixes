@@ -44,26 +44,26 @@ public struct OrderLabel: Sendable, Equatable {
         self.oar = oar
     }
 
-    /// The number that people see: "1.2" for the second oar of boat 1, else the number.
+    /// The number that people see: "1.2" for the second window around centre window 1, else the number.
     private var shown: String {
         if role == .around, let boat, let oar { return "\(boat).\(oar)" }
         return "\(number)"
     }
 
-    /// "Boat 1", "Oar 1.2" or "3".
+    /// "Centre 1", "Around 1.2" or "3".
     public var title: String {
         switch role {
-        case .main: "Boat \(number)"
-        case .around: "Oar \(shown)"
+        case .main: "Centre \(number)"
+        case .around: "Around \(shown)"
         case .place: "\(number)"
         }
     }
 
-    /// "B1", "O1.2" or "3", for a window too small for the long form.
+    /// "C1", "A1.2" or "3", for a window too small for the long form.
     public var shortTitle: String {
         switch role {
-        case .main: "B\(number)"
-        case .around: "O\(shown)"
+        case .main: "C\(number)"
+        case .around: "A\(shown)"
         case .place: "\(number)"
         }
     }
@@ -168,8 +168,7 @@ public struct LiveSample: Sendable, Equatable {
     /// placeholder is the size of the first open boat (else of a main window), so an around one is
     /// as large as Size lets it be, and the Size choice shows. The other layouts: three windows, at the zone's size for other apps.
     static func placeholders(for zone: Zone, open: [PlanApp], screen: CGSize) -> [PlanApp] {
-        // The settings of this kind of display (`Zone.screens`), as the planner takes them.
-        guard let values = zone.values(on: ScreenKind(size: screen, isBuiltIn: false)) else {
+        guard let values = zone.values else {
             let size = AppProfiles.size(for: AppInfo(bundleIdentifier: nil, category: nil, isBrowser: false),
                                         otherAppsSize: zone.otherAppsSize, screen: screen)
             return Array(repeating: PlanApp(zone: zone.id, size: size),

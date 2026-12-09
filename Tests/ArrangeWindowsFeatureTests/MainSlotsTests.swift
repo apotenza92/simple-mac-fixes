@@ -10,6 +10,7 @@ final class MainSlotsTests: XCTestCase {
 
     private func plan(_ apps: [AppInfo], area: CGRect, setup: ArrangeSetup) -> ArrangePlanner.Plan {
         let scenario = Scenario(name: "slots", area: area, gap: 8, windows: S.windows(apps, in: area))
+        let setup = S.withBoats(setup)
         return ArrangePlanner.plan(entries: planEntries(for: scenario, setup: setup), area: area, gap: 8, setup: setup)
     }
 

@@ -148,13 +148,14 @@ final class WindowLayoutTests: XCTestCase {
         let mail = AppInfo(bundleIdentifier: "com.apple.mail", category: nil, isBrowser: false)
         let reeder = AppInfo(bundleIdentifier: "app.reeder", category: nil, isBrowser: false)
         let onScreen = AppProfiles.size(for: mail, in: .bottomLeft)
-        // Smaller on a laptop, larger on a 6K screen.
+        // Smaller on a laptop and on 1080p, the same on a 6K screen (the largest size).
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1470, height: 923)).width, onScreen.width)
-        XCTAssertGreaterThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 3840, height: 2060)).width, onScreen.width)
+        XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1920, height: 1001)).width, onScreen.width)
+        XCTAssertEqual(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 3840, height: 2060)), onScreen)
         // Reeder is Small, like every app with no size of its own (the owner's request): its
         // sidebar, which needs 1200, shows only at a larger size.
         XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1050)
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 810)
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 735)
     }
 
     func testEveryWindowKeepsACornerOutsideTheOthersOfItsRegion() {
@@ -504,11 +505,6 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.finder")), .small)
     }
 
-    func testFinderIsNeverTheHull() {
-        XCTAssertTrue(AppProfiles.isNeverHull(app("com.apple.finder")))
-        XCTAssertFalse(AppProfiles.isNeverHull(app("com.t3tools.t3code")))
-    }
-
     func testShapesFollowTheSlidingScale() {
         func ratio(_ id: String, _ category: String? = nil, _ region: LegacyRegion, screen: CGSize = AppProfiles.referenceArea) -> CGFloat {
             let size = AppProfiles.size(for: app(id, category: category), in: region, screen: screen)
@@ -534,9 +530,10 @@ final class AppProfilesTests: XCTestCase {
         // The same size and shape as on the user's 2560 screen: more room, not larger windows.
         XCTAssertEqual(AppProfiles.size(for: messages, in: .bottomRight, screen: ultrawide),
                        AppProfiles.size(for: messages, in: .bottomRight))
-        // A screen larger both ways still gives larger windows.
-        XCTAssertGreaterThan(AppProfiles.size(for: messages, in: .bottomRight, screen: CGSize(width: 3840, height: 2060)).width,
-                             AppProfiles.size(for: messages, in: .bottomRight).width)
+        // A screen larger both ways keeps them too: each size has a largest size in points
+        // (the owner's request of 9 December 2026).
+        XCTAssertEqual(AppProfiles.size(for: messages, in: .bottomRight, screen: CGSize(width: 3840, height: 2060)),
+                       AppProfiles.size(for: messages, in: .bottomRight))
     }
 
     func testTheUsersOrder() {

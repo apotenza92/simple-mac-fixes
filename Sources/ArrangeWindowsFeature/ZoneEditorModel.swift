@@ -8,33 +8,12 @@ public struct ZoneEditorModel: Equatable, Sendable {
     public private(set) var setup: ArrangeSetup
     /// The zone chosen in the overview. Always the id of a zone in the setup.
     public private(set) var selectedID: Zone.ID
-    /// The kind of display whose Boat and oars settings the edits change (the Zones window's
-    /// display menu): nil is "All displays", the zone's own settings. A kind's first edit starts
-    /// from the settings that it has now.
-    public var screenKind: ScreenKind?
-
-    /// The Boat and oars settings that the form shows for a zone: the chosen kind's, else the zone's.
-    public func shownValues(in id: Zone.ID) -> MainAndAround? {
-        setup.zone(id: id)?.values(on: screenKind)
-    }
-
-    /// Whether a kind of display has its own Boat and oars settings in a zone.
-    public func hasOwnValues(_ kind: ScreenKind, in id: Zone.ID) -> Bool {
-        setup.zone(id: id)?.screens[kind.rawValue] != nil
-    }
-
-    /// Takes a kind's own settings away, so it has the zone's again.
-    public mutating func useAllDisplaysValues(for kind: ScreenKind, in id: Zone.ID) {
-        edit(id) { $0.screens[kind.rawValue] = nil }
-    }
-
-    /// One change to the Boat and oars settings of a zone: the chosen kind's, else the zone's own.
+    /// One change to the Boat and oars settings of a zone.
     private mutating func editValues(_ id: Zone.ID, _ change: (inout MainAndAround) -> Void) {
-        let kind = screenKind
         edit(id) { zone in
-            guard var values = zone.values(on: kind) else { return }
+            guard var values = zone.values else { return }
             change(&values)
-            if let kind { zone.screens[kind.rawValue] = values } else { zone.layout = .mainAndAround(values) }
+            zone.layout = .mainAndAround(values)
         }
     }
 
@@ -110,26 +89,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
 
-    /// Overlap: how much of each around window lies over the main windows (the chosen kind of
-    /// display's, else the zone's). Only in Main and around: a Diagonal zone has its own
-    /// (`setDiagonalOverlap`). The value is held inside its range.
-    public mutating func setCover(_ value: Double, for id: Zone.ID) {
-        guard setup.zone(id: id)?.isMainAndAround == true else { return }
-        editValues(id) { $0.overlap = value }
-    }
-
-    /// Boat overlap: how much of each main window lies over the one before it in the stack (the
-    /// chosen kind of display's, else the zone's). Only in Main and around.
-    public mutating func setBoatOverlap(_ value: Double, for id: Zone.ID) {
-        guard setup.zone(id: id)?.isMainAndAround == true else { return }
-        editValues(id) { $0.boatOverlap = value }
-    }
-
-    /// Diagonal overlap: how much of each window of a Diagonal zone lies over the last one. Only
-    /// in a Diagonal zone, and not the Overlap of Boat and oars. Held inside its range.
-    public mutating func setDiagonalOverlap(_ value: Double, for id: Zone.ID) {
-        guard setup.zone(id: id)?.isMainAndAround == false else { return }
-        edit(id) { $0.overlap = value }
+    /// The three Overlap settings, the same in every zone (the owner's request of 9 December
+    /// 2026). Each is held inside its range in whole percents; the defaults are saved as no choice.
+    public mutating func setOverlaps(_ overlaps: Overlaps) {
+        let fit = overlaps.clamped()
+        guard fit != setup.overlapsInUse else { return }
+        setup.overlaps = fit == .standard ? nil : fit
+        commit()
     }
 
     /// How large an around window can be, as a share of the main window. Only in Main and around.
@@ -190,12 +156,15 @@ public struct ZoneEditorModel: Equatable, Sendable {
         addApp(bundleIdentifier, to: id)
     }
 
-    /// Takes an app out of every list, so it goes back to sorting by itself (by its kind, or to
-    /// the zone that takes every other app).
+    /// Takes an app out of every list, so it follows Other apps (`ArrangeSetup.followsOtherApps`):
+    /// it goes to the zone that takes every other app, not to the zone of its kind.
     public mutating func sortAutomatically(_ bundleIdentifier: String) {
+        // An app that is in no list changes nothing.
+        guard setup.zones.contains(where: { $0.apps.contains { Self.same($0.bundleIdentifier, bundleIdentifier) } }) else { return }
         for index in setup.zones.indices {
             setup.zones[index].apps.removeAll { Self.same($0.bundleIdentifier, bundleIdentifier) }
         }
+        setup.followsOtherApps = (setup.followsOtherApps ?? []) + [bundleIdentifier]
         commit()
     }
 
@@ -233,10 +202,27 @@ public struct ZoneEditorModel: Equatable, Sendable {
 
     /// The size for other apps, chosen in the Zones window: the size of every app with no shape
     /// and no size of its own, in every zone.
-    /// The choice of Boat or oar for other apps: nil is automatic (`ArrangeSetup.otherAppsRole`).
-    public mutating func setOtherAppsRole(_ role: AppRole?) {
-        guard role != setup.otherAppsRole else { return }
-        setup.otherAppsRole = role
+    /// The choice of Boat or oar for other apps (`ArrangeSetup.roleForOtherApps`); Oar is saved
+    /// as no choice.
+    public mutating func setOtherAppsRole(_ role: AppRole) {
+        guard role != setup.roleForOtherApps else { return }
+        setup.otherAppsRole = role == .around ? nil : role
+        commit()
+    }
+
+    /// A change on the Sizes page: one size's share of the screen and its largest width.
+    public mutating func setLimit(_ limit: SizeLimit, for size: ZoneWindowSize) {
+        var sizes = setup.windowSizes
+        sizes.set(limit, for: size)
+        guard sizes != setup.windowSizes else { return }
+        setup.sizes = sizes
+        commit()
+    }
+
+    /// Restore Default Sizes on the Sizes page: the built-in limits of all five sizes.
+    public mutating func restoreDefaultSizes() {
+        guard setup.sizes != nil else { return }
+        setup.sizes = nil
         commit()
     }
 
@@ -385,7 +371,12 @@ public struct ZoneEditorModel: Equatable, Sendable {
     /// The id of the zone that an app goes to now, listed or not. `info` is the installed app,
     /// when there is one.
     public func zoneID(of bundleIdentifier: String, info: AppInfo?) -> Zone.ID {
-        AppZones(setup: setup).zone(for: info ?? Self.info(for: bundleIdentifier))
+        zoneID(of: bundleIdentifier, info: info, zones: AppZones(setup: setup))
+    }
+
+    /// The same, with the sorting built once for many apps (the rows of the Apps table).
+    public func zoneID(of bundleIdentifier: String, info: AppInfo?, zones: AppZones) -> Zone.ID {
+        zones.zone(for: info ?? Self.info(for: bundleIdentifier))
     }
 
     /// A choice in the Zone menu of the All Apps page. The zone that the app goes to now changes
@@ -438,18 +429,24 @@ public struct ZoneEditorModel: Equatable, Sendable {
         addApp(rows[source], to: id, at: above)
     }
 
-    /// The role that an app has in a zone now, listed or not: the listed role, else the role
-    /// chosen for other apps when no zone lists the app (`ArrangeSetup.otherAppsRole`), else main
-    /// for an app of the large kind (the document shape, listed or its own) and around for the
-    /// rest. `info` is the installed app, when there is one.
+    /// The role that an app has in a zone now, listed or not: the listed role, else the role for
+    /// other apps when no zone lists the app (`ArrangeSetup.roleForOtherApps`), else main for a
+    /// listed app of the large kind (the document shape) and around for the rest. `info` is the
+    /// installed app, when there is one.
     public func role(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> AppRole {
+        role(of: bundleIdentifier, in: id, info: info, zones: AppZones(setup: setup))
+    }
+
+    /// The same, with the sorting built once for many apps (the rows of the Apps table).
+    public func role(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?, zones: AppZones) -> AppRole {
         let listed = setup.zone(id: id)?.apps.first { Self.same($0.bundleIdentifier, bundleIdentifier) }
         if let role = listed?.role { return role }
         // The same test as the planner's (`PlanApp`), so the menus show what the arrange does.
-        if let role = setup.otherAppsRole,
-           AppZones(setup: setup).listing(for: info ?? Self.info(for: bundleIdentifier)) == nil { return role }
+        if zones.listing(for: info ?? Self.info(for: bundleIdentifier)) == nil {
+            return setup.roleForOtherApps
+        }
         guard let info else { return .around }
-        return AppProfiles.shape(for: info) == .document && !AppProfiles.isNeverHull(info) ? .main : .around
+        return AppProfiles.shape(for: info) == .document ? .main : .around
     }
 
     // MARK: The two columns of a Main and around zone

@@ -85,6 +85,20 @@ enum Sample {
     static let laptop = CGRect(x: 0, y: 33, width: 1470, height: 923)
 
     /// The standard zones with Middle set to `slots` main slots.
+    /// The setup with Word, Excel, Butter Paper and Xcode listed as boats in the middle zone,
+    /// after the apps listed there. Since 9 December 2026 an app that no zone lists is an oar,
+    /// whatever its shape (the Automatic choice was removed), so a test of several boats lists them.
+    static func withBoats(_ setup: ArrangeSetup = .standard) -> ArrangeSetup {
+        var setup = setup
+        guard let index = setup.zones.firstIndex(where: { $0.id == "middle" }) else { return setup }
+        for app in [word, excel, butter, xcode] {
+            guard let id = app.bundleIdentifier,
+                  !setup.zones.contains(where: { $0.apps.contains { $0.bundleIdentifier == id } }) else { continue }
+            setup.zones[index].apps.append(ZoneApp(bundleIdentifier: id, role: .main))
+        }
+        return setup
+    }
+
     static func mainSlots(_ slots: Int, in setup: ArrangeSetup = .standard) -> ArrangeSetup {
         var setup = setup
         let index = setup.zones.firstIndex { $0.id == "middle" }!
@@ -181,11 +195,12 @@ enum Sample {
         list.append(Scenario(name: "chat in reach of the others 2560x1336", area: large, gap: 8,
                              windows: windows([messages, whatsapp, signal, chrome, chrome, music, mail, finder, t3, unknown],
                                               in: large)))
-        // Finder is never the hull; Finder keeps its least size round the hull.
-        list.append(Scenario(name: "Finder is never the hull 2560x1336", area: large, gap: 8,
+        // Finder in front is the hull like any other app (no special rule since 9 December 2026);
+        // Finder keeps its least size.
+        list.append(Scenario(name: "Finder in front 2560x1336", area: large, gap: 8,
                              windows: windows([finder, unknown, other], in: large,
                                               depths: [0, 5, 9])))
-        list.append(Scenario(name: "Finder is never the hull 1470x923", area: laptop, gap: 8,
+        list.append(Scenario(name: "Finder in front 1470x923", area: laptop, gap: 8,
                              windows: windows([finder, finder, claude], in: laptop, depths: [0, 1, 2])))
         // Sizes that the windows kept in the last 5 minutes.
         list.append(Scenario(name: "kept sizes 1470x923", area: laptop, gap: 8,

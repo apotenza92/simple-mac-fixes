@@ -22,7 +22,7 @@ final class MenuBarIconSetting: ObservableObject {
 /// The menu holds Arrange Windows, Maximize All Windows, Settings and Quit, then the open apps;
 /// every other setting is in the Settings window. Each open app has a submenu with its size and
 /// its zone (the owner's request of 2 December 2026: a size for an app with no visit to the zone
-/// editor), made each time the menu opens. The apps are by name, under the buttons (the owner's
+/// editor), made each time the menu opens. The apps are the 8 used most recently, the app in use at the top, under the buttons (the owner's
 /// request of 4 December 2026: the app in use first, above Settings and Quit, was hard to use).
 @MainActor
 final class MenuBarController: NSObject {
@@ -37,6 +37,12 @@ final class MenuBarController: NSObject {
     /// Each app's facts, read from its bundle once, and the browsers, read every 5 minutes.
     private var infos: [String: AppInfo] = [:]
     private var browsers: (read: Date, ids: Set<String>)?
+    /// The apps that came to the front since this app started, by process id, most recent first.
+    private var recentApps: [pid_t] = []
+    private var activationObserver: NSObjectProtocol?
+    /// The most open apps that the menu lists (the owner's request of 9 December 2026: the list of
+    /// every open app was too long).
+    private static let mostOpenApps = 8
 
     init(icon: MenuBarIconSetting, features: FeatureController, openSettings: @escaping () -> Void, arrangeWindows: @escaping () -> Void,
          maximizeAllWindows: @escaping () -> Void) {
@@ -45,6 +51,13 @@ final class MenuBarController: NSObject {
         self.arrangeWindows = arrangeWindows
         self.maximizeAllWindows = maximizeAllWindows
         super.init()
+        if let front = NSWorkspace.shared.frontmostApplication { recentApps = [front.processIdentifier] }
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            MainActor.assumeIsolated { self?.cameToFront(app.processIdentifier) }
+        }
         let menu = NSMenu()
         let arrangeItem = action("Arrange Windows", #selector(arrange), key: "a")
         // Shows the shortcut that works in every app (`GlobalHotKey`).
@@ -71,6 +84,14 @@ final class MenuBarController: NSObject {
         return item
     }
 
+    /// An item that opens the choices of one setting, its title the setting and the value
+    /// that the app has now ("Size: Medium").
+    private static func group(_ name: String, value: String, items: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: value.isEmpty ? name : "\(name): \(value)", action: nil, keyEquivalent: "")
+        item.submenu = items
+        return item
+    }
+
     /// One choice in an app's submenu.
     private final class Choice: NSObject {
         let app: String
@@ -78,6 +99,8 @@ final class MenuBarController: NSObject {
         var size: ZoneWindowSize?
         var zone: Zone.ID?
         var role: AppRole?
+        /// Orientation: Portrait is the app's width and height swapped.
+        var portrait: Bool?
 
         init(app: String, info: AppInfo, size: ZoneWindowSize? = nil, zone: Zone.ID? = nil) {
             self.app = app
@@ -105,16 +128,61 @@ final class MenuBarController: NSObject {
         let icon: NSImage?
     }
 
-    /// The open apps that show in the Dock, once each, by name.
+    private func cameToFront(_ pid: pid_t) {
+        recentApps.removeAll { $0 == pid }
+        recentApps.insert(pid, at: 0)
+        if recentApps.count > 64 { recentApps.removeLast(recentApps.count - 64) }
+    }
+
+    /// The open apps that show in the Dock, once each, used most recently first, at most
+    /// `mostOpenApps` (the owner's requests of 9 December 2026: by use, the app in use at the top;
+    /// by name before). The order: the app in use, then the order in which apps came to the front
+    /// since this app started, then the front-to-back order of the windows on the screen (so the
+    /// order is right also just after a restart), then the newest launch.
     private func openApps() -> [OpenApp] {
         let own = Bundle.main.bundleIdentifier
-        var apps: [String: OpenApp] = [:]
-        for app in NSWorkspace.shared.runningApplications
-        where app.activationPolicy == .regular && !app.isTerminated && app.bundleIdentifier != own {
-            guard let id = app.bundleIdentifier, apps[id.lowercased()] == nil else { continue }
-            apps[id.lowercased()] = OpenApp(id: id, name: Self.plain(app.localizedName ?? id), url: app.bundleURL, icon: app.icon)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var order: [pid_t] = []
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID {
+            order.append(front.processIdentifier)
         }
-        return apps.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        order += recentApps
+        order += Self.windowOrder()
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != nil && $0.bundleIdentifier != own }
+            .sorted { a, b in
+                switch (rank[a.processIdentifier], rank[b.processIdentifier]) {
+                case let (x?, y?): return x < y
+                case (.some, nil): return true
+                case (nil, .some): return false
+                case (nil, nil): return (a.launchDate ?? .distantPast) > (b.launchDate ?? .distantPast)
+                }
+            }
+        var seen = Set<String>()
+        var apps: [OpenApp] = []
+        for app in running {
+            guard let id = app.bundleIdentifier, seen.insert(id.lowercased()).inserted else { continue }
+            apps.append(OpenApp(id: id, name: Self.plain(app.localizedName ?? id), url: app.bundleURL, icon: app.icon))
+            if apps.count == Self.mostOpenApps { break }
+        }
+        return apps
+    }
+
+    /// The process of each normal window on the screen, front to back, once each. The window
+    /// server gives the owner of a window with no Screen Recording permission.
+    private static func windowOrder() -> [pid_t] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return [] }
+        var seen = Set<pid_t>()
+        var pids: [pid_t] = []
+        for window in list {
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  seen.insert(pid).inserted else { continue }
+            pids.append(pid)
+        }
+        return pids
     }
 
     /// The name without invisible marks: WhatsApp's starts with a left-to-right mark, which
@@ -138,38 +206,53 @@ final class MenuBarController: NSObject {
                 item.setValue(1, forKey: "preferredImageVisibility")
             }
         }
+        // One short line for each choice, with the app's value in its title, and the choices
+        // in a submenu of their own (the owner's request of 9 December 2026: one flat list of
+        // 20 sizes, orientations, zones and roles was too long to read).
         let menu = NSMenu()
-        menu.addItem(.sectionHeader(title: "Size"))
+        let sizes = NSMenu()
         for choice in ZoneWindowSize.allCases {
             let entry = action(choice.title, #selector(chooseSize(_:)), key: "")
             entry.representedObject = Choice(app: id, info: info, size: choice)
             entry.state = choice == size ? .on : .off
-            menu.addItem(entry)
+            sizes.addItem(entry)
         }
-        // Width and height swapped, for a tall window (the owner's request: in place of a Tall size).
-        let flip = action("Flip Width and Height", #selector(chooseFlipped(_:)), key: "")
-        flip.representedObject = Choice(app: id, info: info)
-        flip.state = model.shownFlipped(of: id, in: zone, info: info) ? .on : .off
-        menu.addItem(flip)
-        menu.addItem(.sectionHeader(title: "Zone"))
+        menu.addItem(Self.group("Size", value: size.title, items: sizes))
+        // Width and height swapped, for a tall window (the owner's request: in place of a Tall
+        // size), as its own choice: Orientation, Landscape or Portrait (the owner's request of
+        // 9 December 2026, in place of "Flip Width and Height" under Size).
+        let portrait = model.shownFlipped(of: id, in: zone, info: info)
+        let orientations = NSMenu()
+        for (isPortrait, title) in [(false, "Landscape"), (true, "Portrait")] {
+            let entry = action(title, #selector(chooseOrientation(_:)), key: "")
+            let choice = Choice(app: id, info: info)
+            choice.portrait = isPortrait
+            entry.representedObject = choice
+            entry.state = isPortrait == portrait ? .on : .off
+            orientations.addItem(entry)
+        }
+        menu.addItem(Self.group("Orientation", value: portrait ? "Portrait" : "Landscape", items: orientations))
+        let zones = NSMenu()
         for choice in setup.zones {
             let entry = action(choice.name, #selector(chooseZone(_:)), key: "")
             entry.representedObject = Choice(app: id, info: info, zone: choice.id)
             entry.state = choice.id == zone ? .on : .off
-            menu.addItem(entry)
+            zones.addItem(entry)
         }
-        // Boat or oar, where the app's zone has them (the owner's request).
+        menu.addItem(Self.group("Zone", value: setup.zone(id: zone)?.name ?? "", items: zones))
+        // Centre or Around, where the app's zone has them (the owner's request).
         if setup.zone(id: zone)?.layout.kind == .mainAndAround {
             let current = model.role(of: id, in: zone, info: info)
-            menu.addItem(.sectionHeader(title: "Boat or oar"))
-            for (role, title) in [(AppRole.main, "Boat"), (AppRole.around, "Oar")] {
+            let roles = NSMenu()
+            for (role, title) in [(AppRole.main, "Centre"), (AppRole.around, "Around")] {
                 let entry = action(title, #selector(chooseRole(_:)), key: "")
                 let choice = Choice(app: id, info: info)
                 choice.role = role
                 entry.representedObject = choice
                 entry.state = role == current ? .on : .off
-                menu.addItem(entry)
+                roles.addItem(entry)
             }
+            menu.addItem(Self.group("Centre or Around", value: current == .main ? "Centre" : "Around", items: roles))
         }
         item.submenu = menu
         return item
@@ -180,9 +263,9 @@ final class MenuBarController: NSObject {
         features.chooseSize(size, forApp: choice.app, info: choice.info)
     }
 
-    @objc private func chooseFlipped(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? Choice else { return }
-        features.chooseFlipped(sender.state != .on, forApp: choice.app, info: choice.info)
+    @objc private func chooseOrientation(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? Choice, let portrait = choice.portrait else { return }
+        features.chooseFlipped(portrait, forApp: choice.app, info: choice.info)
     }
 
     @objc private func chooseRole(_ sender: NSMenuItem) {
@@ -209,7 +292,7 @@ extension MenuBarController: NSMenuDelegate {
         let model = ZoneEditorModel(setup: setup, selectedID: nil)
         var items = openApps().map { appItem($0, setup: setup, model: model) }
         if !items.isEmpty {
-            items.insert(.sectionHeader(title: "Open Apps"), at: 0)
+            items.insert(.sectionHeader(title: "Recent Apps"), at: 0)
             items.insert(.separator(), at: 0)
         }
         items.forEach(menu.addItem)

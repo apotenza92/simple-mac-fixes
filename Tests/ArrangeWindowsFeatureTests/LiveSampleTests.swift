@@ -38,11 +38,11 @@ final class LiveSampleTests: XCTestCase {
         if case .mainAndAround(var values) = setup.zones[index].layout {
             if let start { values.start = start }
             if let direction { values.direction = direction }
-            if let cover { values.overlap = cover }
             if let size { values.aroundShare = size }
             if let mainSlots { values.mainSlots = mainSlots }
             setup.zones[index].layout = .mainAndAround(values)
         }
+        if let cover { setup.overlaps = Overlaps(boats: Overlaps.standard.boats, oars: cover, diagonal: Overlaps.standard.diagonal) }
         return setup
     }
 
@@ -52,9 +52,9 @@ final class LiveSampleTests: XCTestCase {
         let sample = LiveSample.make(setup: .standard, screen: large,
                                      windows: [t3, claude, finder, finder])
         let block = try middle(of: sample)
-        let main = try item("Boat 1", in: block)
-        let first = try item("Oar 1.1", in: block), second = try item("Oar 1.2", in: block)
-        let third = try item("Oar 1.3", in: block)
+        let main = try item("Centre 1", in: block)
+        let first = try item("Around 1.1", in: block), second = try item("Around 1.2", in: block)
+        let third = try item("Around 1.3", in: block)
         // The default start is the top right, clockwise: top right, right, bottom right.
         XCTAssertGreaterThan(first.frame.midX, main.frame.midX)
         XCTAssertLessThan(first.frame.midY, main.frame.midY)
@@ -68,9 +68,9 @@ final class LiveSampleTests: XCTestCase {
         let sample = LiveSample.make(setup: setup(start: .bottomLeft, direction: .anticlockwise), screen: large,
                                      windows: [t3, claude, finder, finder])
         let block = try middle(of: sample)
-        let main = try item("Boat 1", in: block)
-        let first = try item("Oar 1.1", in: block), second = try item("Oar 1.2", in: block)
-        let third = try item("Oar 1.3", in: block)
+        let main = try item("Centre 1", in: block)
+        let first = try item("Around 1.1", in: block), second = try item("Around 1.2", in: block)
+        let third = try item("Around 1.3", in: block)
         XCTAssertLessThan(first.frame.midX, main.frame.midX)
         XCTAssertGreaterThan(first.frame.midY, main.frame.midY)
         // Anticlockwise from the bottom left: the bottom right, then the right side.
@@ -100,7 +100,7 @@ final class LiveSampleTests: XCTestCase {
         setup.zones[index].apps = [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main),
                                    ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main)]
         let block = try middle(of: LiveSample.make(setup: setup, screen: large, windows: [claude, t3, finder]))
-        let one = try item("Boat 1", in: block), two = try item("Boat 2", in: block)
+        let one = try item("Centre 1", in: block), two = try item("Centre 2", in: block)
         XCTAssertEqual(one.appName, "T3 Code")
         XCTAssertEqual(two.appName, "Claude")
         // Boat 1 is highest and in front (the first boat at the top, the default): the last window
@@ -116,12 +116,12 @@ final class LiveSampleTests: XCTestCase {
                                    ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main)]
         let block = try middle(of: LiveSample.make(setup: setup, screen: wide,
                                                   windows: [t3, claude, finder, finder, mail]))
-        let main1 = try item("Boat 1", in: block), main2 = try item("Boat 2", in: block)
+        let main1 = try item("Centre 1", in: block), main2 = try item("Centre 2", in: block)
         // Main 1 is in the right middle, Main 2 in the left one.
         XCTAssertGreaterThan(main1.frame.midX, wide.midX)
         XCTAssertLessThan(main2.frame.midX, wide.midX)
         // The oars share the boats in turn, the right one first, each numbered under its boat.
-        let around1 = try item("Oar 1.1", in: block), around2 = try item("Oar 2.1", in: block)
+        let around1 = try item("Around 1.1", in: block), around2 = try item("Around 2.1", in: block)
         XCTAssertGreaterThan(around1.frame.midX, wide.midX)
         XCTAssertLessThan(around2.frame.midX, wide.midX)
     }
@@ -154,12 +154,12 @@ final class LiveSampleTests: XCTestCase {
     }
 
     func testLabelsShortForm() {
-        XCTAssertEqual(OrderLabel(role: .main, number: 1).title, "Boat 1")
-        XCTAssertEqual(OrderLabel(role: .main, number: 1).shortTitle, "B1")
-        XCTAssertEqual(OrderLabel(role: .around, number: 2).title, "Oar 2")
-        XCTAssertEqual(OrderLabel(role: .around, number: 5, boat: 2, oar: 3).title, "Oar 2.3")
-        XCTAssertEqual(OrderLabel(role: .around, number: 5, boat: 2, oar: 3).shortTitle, "O2.3")
-        XCTAssertEqual(OrderLabel(role: .around, number: 2).shortTitle, "O2")
+        XCTAssertEqual(OrderLabel(role: .main, number: 1).title, "Centre 1")
+        XCTAssertEqual(OrderLabel(role: .main, number: 1).shortTitle, "C1")
+        XCTAssertEqual(OrderLabel(role: .around, number: 2).title, "Around 2")
+        XCTAssertEqual(OrderLabel(role: .around, number: 5, boat: 2, oar: 3).title, "Around 2.3")
+        XCTAssertEqual(OrderLabel(role: .around, number: 5, boat: 2, oar: 3).shortTitle, "A2.3")
+        XCTAssertEqual(OrderLabel(role: .around, number: 2).shortTitle, "A2")
         XCTAssertEqual(OrderLabel(role: .place, number: 3).shortTitle, "3")
     }
 
@@ -195,7 +195,7 @@ final class LiveSampleTests: XCTestCase {
         // One main slot: T3 Code is Boat 1, with no placeholder boats behind it; Claude and five
         // placeholders fill the six places round it.
         XCTAssertEqual(block.items.filter { $0.label.role == .main }.map(\.appName), ["T3 Code"])
-        XCTAssertEqual(block.items.first { $0.label.title == "Boat 1" }?.appName, "T3 Code")
+        XCTAssertEqual(block.items.first { $0.label.title == "Centre 1" }?.appName, "T3 Code")
         XCTAssertEqual(block.items.filter { $0.label.role == .around }.map(\.label.number).sorted(), Array(1...6))
         XCTAssertEqual(placeholders.count, 5)
         for item in placeholders {
@@ -208,7 +208,7 @@ final class LiveSampleTests: XCTestCase {
         let block = try middle(of: LiveSample.make(setup: .standard, screen: large, windows: [], zone: "middle"))
         XCTAssertTrue(block.items.allSatisfy(\.isPlaceholder))
         // One boat only: no placeholder boats stacked behind it.
-        XCTAssertEqual(block.items.filter { $0.label.role == .main }.map(\.label.title), ["Boat 1"])
+        XCTAssertEqual(block.items.filter { $0.label.role == .main }.map(\.label.title), ["Centre 1"])
         XCTAssertEqual(block.items.filter { $0.label.role == .around }.count, LiveSample.aroundPlaces)
     }
 
@@ -302,7 +302,7 @@ final class LiveSampleTests: XCTestCase {
             let index = setup.zones.firstIndex { $0.id == "middle" }!
             setup.zones[index].apps = [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main, size: size)]
             let block = try middle(of: LiveSample.make(setup: setup, screen: laptop, windows: [t3, claude], zone: "middle"))
-            let first = try item("Boat 1", in: block)
+            let first = try item("Centre 1", in: block)
             return first.frame.size
         }
         XCTAssertLessThan(try boat(.small).width, try boat(.large).width)
@@ -314,7 +314,7 @@ final class LiveSampleTests: XCTestCase {
         for screen in [CGRect(x: 0, y: 0, width: 1512, height: 897), large] {
             let block = try middle(of: LiveSample.make(setup: .standard, screen: screen,
                                                        windows: [t3, claude, finder], zone: "middle"))
-            let boat = try item("Boat 1", in: block), side = try item("Oar 1.2", in: block)
+            let boat = try item("Centre 1", in: block), side = try item("Around 1.2", in: block)
             XCTAssertEqual(side.appName, "Finder")
             XCTAssertEqual(side.frame.midY, boat.frame.midY, accuracy: 1, "\(screen)")
         }

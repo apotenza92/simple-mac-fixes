@@ -1,6 +1,7 @@
 import Foundation
 
-/// Which zone each app's windows go to. In order: a zone that lists the app, the app's kind
+/// Which zone each app's windows go to. In order: a zone that lists the app, the zone for other
+/// apps when the person took the app out of every list (`ArrangeSetup.followsOtherApps`), the app's kind
 /// (a fixed list of well-known apps, then its own category, then whether it is a browser, then
 /// large work apps), the zone that takes that kind, and last the zone that takes every other app.
 /// Built once for each arrange, so sorting an app is a few dictionary reads.
@@ -10,6 +11,8 @@ public struct AppZones: Sendable {
     private let listed: [String: (zone: Int, rank: Int)]
     private let zoneOfKind: [AppKind: Int]
     private let catchAll: Int
+    /// Lower-case identifiers of the apps that the person took out of every list.
+    private let followsOther: Set<String>
 
     public init(setup: ArrangeSetup) {
         let setup = setup.normalized()
@@ -25,6 +28,7 @@ public struct AppZones: Sendable {
         self.listed = listed
         self.zoneOfKind = zoneOfKind
         catchAll = zoneOfKind[.other] ?? setup.zones.count - 1
+        followsOther = Set((setup.followsOtherApps ?? []).map { $0.lowercased() })
     }
 
     /// The id of the zone for an app.
@@ -51,6 +55,8 @@ public struct AppZones: Sendable {
 
     func zoneIndex(for app: AppInfo) -> Int {
         if let id = app.bundleIdentifier, let place = Self.longestMatch(id, in: listed) { return place.zone }
+        // An app taken out of every list follows Other apps, not its kind.
+        if let id = app.bundleIdentifier, followsOther.contains(id.lowercased()) { return catchAll }
         return zoneOfKind[Self.kind(for: app)] ?? catchAll
     }
 

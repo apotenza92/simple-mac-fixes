@@ -141,7 +141,8 @@ final class KeptSizeStoreTests: XCTestCase {
                                         isBrowser: false),
                           zones: zones, screen: area.size)
         let frame = CGRect(x: 608, y: 321, width: 800, height: 600)
-        XCTAssertEqual(app.size.width, 810, accuracy: 1)
+        // Small on this laptop is 756 wide; WhatsApp's least width is 800.
+        XCTAssertEqual(app.size.width, 800, accuracy: 1)
         let kept = CGSize(width: 800, height: app.size.height + 40)
 
         func targetHeight(_ store: KeptSizeStore) -> CGFloat? {
@@ -175,6 +176,28 @@ final class KeptSizeStoreTests: XCTestCase {
                        CGSize(width: 740, height: 810))
         XCTAssertNil(KeptSizeStore.kept(asked: asked, learnt: nil, fixed: nil))
         XCTAssertEqual(KeptSizeStore.kept(asked: asked, learnt: kept, fixed: nil), kept)
+    }
+
+    func testASideKeptAtOneLengthForTwoAsksIsTheLeastForEveryAsk() {
+        // The owner's learnt sizes of 9 December 2026. OpenClaw keeps 922 × 628 for two asks, so
+        // flipped to 589 × 810 it is asked 922 × 810 at once and does not stick out of the screen.
+        let store = KeptSizeStore(defaults: defaults)
+        let openClaw = "ai.openclaw.mac"
+        store.remember(CGSize(width: 922, height: 628), app: openClaw, asked: CGSize(width: 810, height: 589))
+        store.remember(CGSize(width: 922, height: 628), app: openClaw, asked: CGSize(width: 907, height: 618))
+        // Grown by different lengths at each ask: rows (Terminal) and content (Reeder), not a least.
+        store.remember(CGSize(width: 1046, height: 768), app: "com.apple.Terminal", asked: CGSize(width: 1046, height: 761))
+        store.remember(CGSize(width: 1279, height: 876), app: "com.apple.Terminal", asked: CGSize(width: 1276, height: 869))
+        store.remember(CGSize(width: 960, height: 756), app: "app.reeder", asked: CGSize(width: 960, height: 654))
+        store.remember(CGSize(width: 1276, height: 921), app: "app.reeder", asked: CGSize(width: 1276, height: 869))
+        // One entry alone is not enough.
+        store.remember(CGSize(width: 1000, height: 589), app: "com.apple.AppStore", asked: CGSize(width: 810, height: 589))
+        let least = store.leastSides()
+        XCTAssertEqual(least, [openClaw: CGSize(width: 922, height: 628)])
+        XCTAssertEqual(KeptSizeStore.kept(asked: CGSize(width: 589, height: 810), learnt: nil, fixed: nil, least: least[openClaw]),
+                       CGSize(width: 922, height: 810))
+        XCTAssertEqual(KeptSizeStore.kept(asked: CGSize(width: 1280, height: 872), learnt: nil, fixed: nil, least: least[openClaw]),
+                       CGSize(width: 1280, height: 872))
     }
 }
 

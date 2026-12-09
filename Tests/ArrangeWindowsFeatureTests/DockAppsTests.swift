@@ -50,6 +50,9 @@ final class DockAppsTests: XCTestCase {
         XCTAssertEqual(listed(setup, "topLeft"), ["com.apple.Safari"])
         XCTAssertEqual(listed(setup, "bottomRight"), ["com.apple.MobileSMS"])
         XCTAssertEqual(seen, ["com.apple.mail", "com.apple.notes", "com.apple.mobilesms", "com.apple.safari"])
+        // Notes, taken out by the person, follows Other apps (the Middle zone), not its kind.
+        XCTAssertEqual(setup.followsOtherApps, ["com.apple.Notes"])
+        XCTAssertEqual(AppZones(setup: setup).zone(for: app("com.apple.Notes")), "middle")
         // The same Dock again changes nothing.
         XCTAssertEqual(setup.withDockApps(second, seen: seen), setup)
     }
