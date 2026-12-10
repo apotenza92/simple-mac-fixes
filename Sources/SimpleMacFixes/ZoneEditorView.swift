@@ -283,7 +283,11 @@ struct ZoneEditorView: View {
                         }
                     }
                 }
-                .width(min: 140, ideal: 190)
+                // The columns fit the page with no sideways scroll (the owner's request of
+                // 10 December 2026): about 576 points inside the table, less about 17 points of
+                // padding for each of the 6 columns, leaves 474 for the widths, and the ideals
+                // add up to 468.
+                .width(min: 120, ideal: 136)
                 // The way to the zone's page, second (the owner's request). An image, not a
                 // button: a control in every row makes the table slow to lay out.
                 TableColumn("") { row in
@@ -300,19 +304,19 @@ struct ZoneEditorView: View {
                 TableColumn("Zone", value: \.zoneOrder) { row in
                     Text(row.zoneName).lineLimit(1)
                 }
-                .width(min: 80, ideal: 100)
+                .width(min: 76, ideal: 82)
                 TableColumn("Size", value: \.sizeOrder) { row in
                     Text(row.size.title).lineLimit(1)
                 }
-                .width(min: 70, ideal: 80)
+                .width(min: 52, ideal: 58)
                 TableColumn("Orientation", value: \.orientationOrder) { row in
                     Text(Orientation.title(portrait: row.flipped)).lineLimit(1)
                 }
-                .width(min: 70, ideal: 90)
+                .width(min: 72, ideal: 74)
                 TableColumn("Centre or around", value: \.roleOrder) { row in
                     Text(row.role.map { $0 == .main ? "Centre" : "Around" } ?? "")
                 }
-                .width(min: 60, ideal: 80)
+                .width(min: 60, ideal: 100)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 let picked = rows.filter { ids.contains($0.id) }
@@ -530,30 +534,33 @@ struct ZoneEditorView: View {
                 } header: {
                     Text("Sizes")
                 } footer: {
-                    sectionFooter("A window takes up to its share of the screen, but never more than its largest size. Each size keeps its shape. An app that needs more width for its side panels gets that width.",
+                    sectionFooter("A window takes up to its share of the screen, but never more than its largest size. Each size keeps its shape.",
                                   button: "Restore Default Sizes", isDisabled: model.setup.sizes == nil) {
                         edit { $0.restoreDefaultSizes() }
                     }
                 }
                 Section {
-                    LabeledContent {
-                        PercentField(label: "Centre overlap", value: overlaps.boats, change: change { $0.boats = $1 })
-                    } label: {
-                        Text("Centre windows")
-                        Text("In Centre and around zones: how much of the window behind each centre window hides.")
+                    // One column for each layout, each with a small drawing of it, and a line
+                    // between them (the owner's request of 10 December 2026).
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            overlapHeading("Centre and around", icon: .centreAndAround)
+                            overlapRow("Centre windows", "How much of the window behind each centre window hides.",
+                                       accessibility: "Centre overlap", value: overlaps.boats, change: change { $0.boats = $1 })
+                            overlapRow("Windows around", "How much of each window around the centre windows hide.",
+                                       accessibility: "Around overlap", value: overlaps.oars, change: change { $0.oars = $1 })
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Divider()
+                        VStack(alignment: .leading, spacing: 10) {
+                            overlapHeading("Diagonal", icon: .diagonal)
+                            overlapRow("Windows", "How much of the window behind each window hides.",
+                                       accessibility: "Diagonal overlap", value: overlaps.diagonal,
+                                       change: change { $0.diagonal = $1 })
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    LabeledContent {
-                        PercentField(label: "Around overlap", value: overlaps.oars, change: change { $0.oars = $1 })
-                    } label: {
-                        Text("Windows around")
-                        Text("In Centre and around zones: how much of each window around the centre windows hide.")
-                    }
-                    LabeledContent {
-                        PercentField(label: "Diagonal overlap", value: overlaps.diagonal, change: change { $0.diagonal = $1 })
-                    } label: {
-                        Text("Diagonal windows")
-                        Text("In Diagonal zones: how much of the window behind each window hides.")
-                    }
+                    .padding(.vertical, 6)
                 } header: {
                     Text("Overlap")
                 } footer: {
@@ -568,6 +575,30 @@ struct ZoneEditorView: View {
         .onAppear { displays = DisplayRoom.current }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = DisplayRoom.current
+        }
+    }
+
+    /// The heading of one Overlap column: a small drawing of the layout and its name.
+    private func overlapHeading(_ title: String, icon: LayoutIcon.Kind) -> some View {
+        HStack(spacing: 8) {
+            LayoutIcon(kind: icon)
+            Text(title).font(.headline)
+        }
+    }
+
+    /// One Overlap value: its name and what it does, then the percent field.
+    private func overlapRow(_ title: String, _ detail: String, accessibility: String, value: Double,
+                            change: @escaping (Double) -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            PercentField(label: accessibility, value: value, change: change)
         }
     }
 
@@ -1055,6 +1086,50 @@ private struct PercentField: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+}
+
+/// A small drawing of a layout, in the colours of the zone's drawing (`ZonePreview`): centre
+/// windows in the accent colour, windows around them in orange.
+private struct LayoutIcon: View {
+    enum Kind { case centreAndAround, diagonal }
+
+    let kind: Kind
+
+    /// The windows, back to front, as shares of the icon's screen, and whether each goes around.
+    private var windows: [(CGRect, Bool)] {
+        switch kind {
+        case .centreAndAround:
+            let centre = CGRect(x: 0.3, y: 0.28, width: 0.4, height: 0.44)
+            return [(CGRect(x: 0.1, y: 0.1, width: 0.28, height: 0.3), true),
+                    (CGRect(x: 0.62, y: 0.1, width: 0.28, height: 0.3), true),
+                    (CGRect(x: 0.1, y: 0.6, width: 0.28, height: 0.3), true),
+                    (CGRect(x: 0.62, y: 0.6, width: 0.28, height: 0.3), true),
+                    (centre, false)]
+        case .diagonal:
+            return (0..<3).map { step in
+                (CGRect(x: 0.12 + 0.14 * CGFloat(step), y: 0.12 + 0.16 * CGFloat(step), width: 0.48, height: 0.46), false)
+            }
+        }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let screen = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+            context.fill(Path(roundedRect: screen, cornerRadius: 3), with: .color(Color(nsColor: .controlBackgroundColor)))
+            context.stroke(Path(roundedRect: screen, cornerRadius: 3), with: .color(.secondary.opacity(0.5)), lineWidth: 1)
+            for (share, isAround) in windows {
+                let rect = CGRect(x: (share.minX * size.width).rounded() + 0.5, y: (share.minY * size.height).rounded() + 0.5,
+                                  width: (share.width * size.width).rounded(), height: (share.height * size.height).rounded())
+                let shape = Path(roundedRect: rect, cornerRadius: 1.5)
+                let colour = isAround ? Color.orange : Color.accentColor
+                context.fill(shape, with: .color(Color(nsColor: .controlBackgroundColor)))
+                context.fill(shape, with: .color(colour.opacity(0.3)))
+                context.stroke(shape, with: .color(colour), lineWidth: 1)
+            }
+        }
+        .frame(width: 34, height: 24)
+        .accessibilityHidden(true)
     }
 }
 

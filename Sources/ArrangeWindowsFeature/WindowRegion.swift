@@ -10,8 +10,9 @@ public enum LegacyRegion: String, CaseIterable, Codable, Sendable {
     public static let defaultsKey = "arrangeWindows.chosenRegions"
 }
 
-/// The shape a kind of app needs, so that its sidebars and lists stay in view: the list of
-/// chats in a chat app, the mailboxes in a mail app, all three panes in a reader.
+/// A shape of window. No app gets a shape now (the owner's request of 9 December 2026: "Remove
+/// all special cases"). The shapes stay only to read the old saved `shape` key
+/// (`ZoneWindowSize.init(legacyShape:)`) and for the sizes of the preview's placeholders.
 public enum AppShape: String, CaseIterable, Sendable {
     /// One list with a sidebar: thin and tall (Reminders, to-do apps).
     case tallList
@@ -60,9 +61,8 @@ extension ZoneWindowSize {
     /// more (also an ultrawide or a 6K screen) gets the sizes in points, and a smaller one the
     /// shares: on a 13-inch laptop 588 × 470 to 1176 × 736, on 1920 × 1000 766 × 612 to
     /// 1407 × 880. Before, each size also had a least width (660 to 1260): on the laptop that
-    /// made Extra large 86% of the width, and on 1080p it stayed 68% (the owner's report). An
-    /// app's own least width still counts (`AppProfiles.rule`). A tall window takes one of the
-    /// five with its width and height swapped (`ZoneApp.flipped`).
+    /// made Extra large 86% of the width, and on 1080p it stayed 68% (the owner's report). A
+    /// tall window takes one of the sizes with its width and height swapped (`ZoneApp.flipped`).
     public var rule: SizeRule { rule(standardLimit) }
 
     /// The size's rule with the person's limits (the Sizes page, `WindowSizes`): its share of the
@@ -250,7 +250,7 @@ public struct AppInfo: Sendable, Equatable {
     }
 }
 
-/// The shape and size each app's windows take.
+/// The size each app's windows take. Every app follows the same rules.
 public enum AppProfiles {
     /// The value for the listed identifier that matches best: the longest one, so a beta can
     /// differ. A listing also covers beta and development builds: `com.example.app.beta`
@@ -264,34 +264,12 @@ public enum AppProfiles {
             || bundleIdentifier.lowercased().hasPrefix(listed.lowercased() + ".")
     }
 
-    public static func shape(for app: AppInfo) -> AppShape? {
-        if let id = app.bundleIdentifier, let shape = AppProfiles.match(id, in: knownShapes) { return shape }
-        switch app.category {
-        case "public.app-category.social-networking": return .chat
-        case "public.app-category.music", "public.app-category.video": return .player
-        case "public.app-category.news": return .threePanes
-        case "public.app-category.developer-tools": return .document
-        default: return app.isBrowser ? .browser : nil
-        }
-    }
-
-    /// The size that an app gets when the person chose none, as the size menu names it. Only
-    /// the sizes that the owner asked for (2 December 2026: "default small for any apps I haven't
-    /// specifically given a preference for"): the app's own (`knownSizes`) and Large for a
-    /// browser (Ardia). Nil for every other app, also one with a shape (chat, three panes, player,
-    /// document: Extra small and Medium before; a tall list had Tall): it takes the size for other
-    /// apps, Small unless the person chose another.
-    public static func usualSize(for app: AppInfo) -> ZoneWindowSize? {
-        if let id = app.bundleIdentifier, let size = AppProfiles.match(id, in: knownSizes) { return size }
-        return shape(for: app) == .browser ? .large : nil
-    }
-
     /// A size on its side: the sizes with the width and the height swapped. When the largest
     /// of them is higher than the screen, the heights go up in equal steps from X Small's
     /// (or the screen's height) to the screen's height at XX Large, with XX Small one step below, so each size is still another height
     /// (the owner's report of 6 December 2026: on the laptop Medium, Large and Extra large were
     /// all as high as the screen, and the choice changed nothing). Each keeps its shape, so a
-    /// lower window is also narrower. The app's least width is applied after this (`size`).
+    /// lower window is also narrower.
     public static func flippedSize(_ step: ZoneWindowSize, screen: CGSize, sizes: WindowSizes = .standard) -> CGSize {
         let size = sizes.rule(for: step).size(on: screen)
         // From X Small (its height as before) to the screen's height at XX Large, in five equal
@@ -305,128 +283,45 @@ public enum AppProfiles {
         return CGSize(width: (size.height * height / size.width).rounded(), height: height)
     }
 
-    /// Whether an app's size is tall when the person chose nothing: a tall list (Reminders, an
-    /// earlier request; it had the Tall size before) takes its size with the width and the
-    /// height swapped.
-    public static func usualFlipped(for app: AppInfo) -> Bool {
-        shape(for: app) == .tallList
-    }
-
-    /// Apps with a size that the owner chose: Mail Medium (Large for a short time before) and
-    /// Finder Small, also when the size for other apps is another. Finder's least width for its
-    /// toolbar still counts (`leastWidths`).
-    static let knownSizes: [String: ZoneWindowSize] = ["com.apple.finder": .small, "com.apple.mail": .medium]
-
     /// The usable part of the user's 2560 × 1440 screen.
     public static let referenceArea = CGSize(width: 2560, height: 1336)
     /// The usable part of a 13-inch MacBook Air.
     public static let compactArea = CGSize(width: 1470, height: 890)
 
     /// The rule for an app: the template the person chose for it (`ZoneWindowSize.rule`), else
-    /// its shape's, or the template of its zone's size for other apps; its least width raised to what
-    /// shows its main panes (`compactWidths`, `leastWidths`).
+    /// the template of the size for other apps. No app has a rule of its own: every app with no
+    /// chosen size gets the same size (the owner's request of 9 December 2026: "Remove all
+    /// special cases"). A learning system will replace the rules that were here before.
     public static func rule(for app: AppInfo, otherAppsSize: ZoneWindowSize, size chosen: ZoneWindowSize? = nil,
                             sizes: WindowSizes = .standard) -> SizeRule {
-        // An app with no shape gets the same template as an app with that size chosen, so
-        // "Medium" in the size menu is one size (it was a share of a fixed size before).
-        var rule = sizes.rule(for: chosen ?? usualSize(for: app) ?? otherAppsSize)
-        if let id = app.bundleIdentifier {
-            for list in [compactWidths, leastWidths] {
-                if let least = AppProfiles.match(id, in: list) {
-                    rule.minWidth = max(rule.minWidth, least)
-                    rule.maxWidth = max(rule.maxWidth, least)
-                }
-            }
-        }
-        return rule
+        sizes.rule(for: chosen ?? otherAppsSize)
     }
 
-    /// The window size for an app in a zone on a screen (`SizeRule`). An app with a measured
-    /// width for every pane (`paneWidths`) takes that width when its size comes near it, so a
-    /// side panel shows rather than hides just below it.
-    /// With `flipped` (nil: the app's own, `usualFlipped`), see `flippedSize`.
+    /// The largest size that Arrange asks for a window with no learnt place: X Large on this
+    /// screen, with the built-in limits. A maximized or very large window then does not hide
+    /// every window round it.
+    public static func largestOwnSize(screen: CGSize) -> CGSize {
+        WindowSizes.standard.rule(for: .extraLarge).size(on: screen)
+    }
+
+    /// The size that Arrange asks for a window with no learnt place: the size that the window
+    /// has now, each side at most the side of `largestOwnSize` (the owner's request of
+    /// 9 December 2026: "smarter and much more automated"). Before, every app got one size
+    /// (Small) whatever size its window had.
+    public static func ownSize(_ size: CGSize, screen: CGSize) -> CGSize {
+        let largest = largestOwnSize(screen: screen)
+        return CGSize(width: min(size.width, largest.width).rounded(), height: min(size.height, largest.height).rounded())
+    }
+
+    /// The window size for an app in a zone on a screen (`SizeRule`). With `flipped` (nil: not
+    /// flipped), the width and the height are swapped, see `flippedSize`.
     public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, chosen: ZoneWindowSize? = nil,
                             flipped: Bool? = nil, screen: CGSize = referenceArea,
                             sizes: WindowSizes = .standard) -> CGSize {
-        if flipped ?? usualFlipped(for: app) {
-            let least = app.bundleIdentifier.map { id in
-                [compactWidths, leastWidths].compactMap { AppProfiles.match(id, in: $0) }.max() ?? 0
-            } ?? 0
-            let size = flippedSize(chosen ?? usualSize(for: app) ?? otherAppsSize, screen: screen, sizes: sizes)
-            return CGSize(width: min(max(size.width, least), screen.width), height: size.height)
+        if flipped ?? false {
+            let size = flippedSize(chosen ?? otherAppsSize, screen: screen, sizes: sizes)
+            return CGSize(width: min(size.width, screen.width), height: size.height)
         }
-        let rule = rule(for: app, otherAppsSize: otherAppsSize, size: chosen, sizes: sizes)
-        var size = rule.size(on: screen)
-        if let id = app.bundleIdentifier, let pane = AppProfiles.match(id, in: paneWidths),
-           size.width < pane, size.width >= pane * 0.95, pane <= rule.maxWidth, pane <= screen.width {
-            let ratio = size.width / size.height
-            size = CGSize(width: pane, height: min((pane / ratio).rounded(), screen.height))
-        }
-        return size
+        return rule(for: app, otherAppsSize: otherAppsSize, size: chosen, sizes: sizes).size(on: screen)
     }
-
-    /// The least size of an app's windows anywhere, also round the hull, where windows are
-    /// otherwise made smaller to fit: Finder shows all its toolbar buttons, the four view
-    /// buttons apart, from 900 wide (measured; at 611 most hid behind a "»" button).
-    public static func leastSize(for app: AppInfo) -> CGSize? {
-        app.bundleIdentifier.flatMap { AppProfiles.match($0, in: leastWidths) }
-            .map { CGSize(width: $0, height: ($0 / 1.5).rounded()) }
-    }
-
-    static let leastWidths: [String: CGFloat] = ["com.apple.finder": 900]
-
-    /// A large work app: its windows keep their size in the middle and stack from top to
-    /// bottom in the centre, rather than going round the hull small (the user's request for
-    /// Butter Paper). Documents and code: T3 Code, Butter Paper, Word, Excel, developer tools.
-    public static func isHull(_ app: AppInfo) -> Bool {
-        shape(for: app) == .document
-    }
-
-    static let knownShapes: [String: AppShape] = [
-        "com.apple.reminders": .tallList, "com.culturedcode.ThingsMac": .tallList,
-        "com.todoist.mac.Todoist": .tallList, "com.omnigroup.OmniFocus4": .tallList,
-        "com.apple.mail": .threePanes, "com.apple.Notes": .threePanes, "com.microsoft.Outlook": .threePanes,
-        "com.mimestream.Mimestream": .threePanes, "com.readdle.SparkDesktop": .threePanes,
-        "md.obsidian": .threePanes, "com.microsoft.onenote.mac": .threePanes,
-        "app.reeder": .threePanes, "io.raindrop.macapp": .threePanes,
-        "com.ranchero.NetNewsWire-Evergreen": .threePanes,
-        "com.apple.mobilephone": .chat, "com.tinyspeck.slackmacgap": .chat, "com.microsoft.teams2": .threePanes, // chat and calendar side by side, larger than a chat app (the user's request)
-        "ru.keepcoder.Telegram": .chat,
-        "com.apple.podcasts": .player,
-        "com.ardia.browser": .browser,
-        // Claude shows its sidebar and chat down to 700 (measured), so it needs no hull's size.
-        "com.t3tools.t3code": .document, "com.anthropic.claudefordesktop": .threePanes,
-        "com.microsoft.Word": .document, "com.microsoft.Excel": .document, "com.butterpaper.desktop": .document,
-    ]
-
-    /// The least width of an app's main level: its main panes (lists and sidebars), from the
-    /// same measurements. A side panel may hide (Reeder's sidebar does below 1200; its list and
-    /// article showed down to 900).
-    static let compactWidths: [String: CGFloat] = [
-        "com.t3tools.t3code": 1050,          // sidebar and chat; the right panel hides
-        "org.whispersystems.signal-desktop": 800,
-        "net.whatsapp.WhatsApp": 800,        // its own smallest size
-        "com.facebook.messenger.desktop": 725,
-        "com.apple.MobileSMS": 660,
-        "com.apple.mail": 914,
-        "com.apple.Notes": 700,
-        "com.apple.reminders": 570,
-        "com.apple.Music": 980,
-    ]
-
-    /// The least width at which an app shows every pane. Measured on the user's Mac on
-    /// 28 November 2026, from screenshots of each window made narrower in steps. Apps that show
-    /// every pane down to their own smallest size are not listed: Messages (660), Messenger
-    /// (725), WhatsApp (800), Mail (914), Notes (700), Raindrop.io (800 and less),
-    /// Reminders (570), Music (980). Calendar showed no sidebar, so it sets no width.
-    static let paneWidths: [String: CGFloat] = [
-        // The sidebar, chat and right panel show at 1350; the right panel hides at 1200.
-        "com.t3tools.t3code": 1350,
-        // A browser's side column (YouTube's, measured) hides below 1100.
-        "com.ardia.browser": 1100,
-        // The sidebar hides at 1160 and shows at 1200.
-        "app.reeder": 1200,
-        // At 700 the open chat is cut off on the right.
-        "org.whispersystems.signal-desktop": 800,
-    ]
 }

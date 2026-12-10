@@ -11,7 +11,7 @@ final class OpenAppOrderTests: XCTestCase {
     private func window(_ info: AppInfo, _ name: String) -> OpenWindow { OpenWindow(app: info, name: name) }
     private func app(_ info: AppInfo, _ name: String) -> InstalledApp { InstalledApp(name: name, info: info) }
 
-    private var model: ZoneEditorModel { ZoneEditorModel(setup: .standard, selectedID: "middle") }
+    private var model: ZoneEditorModel { ZoneEditorModel(setup: .plain, selectedID: "middle") }
 
     /// Middle's apps by name: Claude, Finder, Other, T3 Code (listed main), Word (main by itself), Zebra.
     private var installed: [InstalledApp] {
@@ -39,7 +39,7 @@ final class OpenAppOrderTests: XCTestCase {
         let open = [window(S.t3, "T3 Code"), window(S.finder, "Finder"), window(S.unknown, "Zebra"),
                     window(S.claude, "Claude")]
         let ranks = model.openRanks(in: "middle", windows: open, screen: screen)
-        let sample = LiveSample.make(setup: .standard, screen: screen, windows: open, zone: "middle")
+        let sample = LiveSample.make(setup: .plain, screen: screen, windows: open, zone: "middle")
         let block = try XCTUnwrap(sample.blocks.first { $0.zone.id == "middle" })
         let byLabel = block.items.filter { $0.label.role == .around }.sorted { $0.label.number < $1.label.number }
             .compactMap { $0.bundleIdentifier }
@@ -89,7 +89,7 @@ final class OpenAppOrderTests: XCTestCase {
         let chatB = S.app("com.example.chatb", "public.app-category.social-networking")
         let chatC = S.app("com.example.chatc", "public.app-category.social-networking")
         let apps = [app(S.messages, "Messages"), app(chatB, "Bbb"), app(chatC, "Ccc"), app(S.whatsapp, "WhatsApp")]
-        let model = ZoneEditorModel(setup: .standard, selectedID: "bottomRight")
+        let model = ZoneEditorModel(setup: .plain, selectedID: "bottomRight")
         let open = [window(chatC, "Ccc"), window(S.whatsapp, "WhatsApp")]
         let ranks = model.openRanks(in: "bottomRight", windows: open, screen: screen)
         let rows = model.appIdentifiers(in: "bottomRight", installed: apps, openRanks: ranks)
@@ -147,7 +147,7 @@ final class OpenAppOrderTests: XCTestCase {
         let chatB = S.app("com.example.chatb", "public.app-category.social-networking")
         let chatC = S.app("com.example.chatc", "public.app-category.social-networking")
         let apps = [app(chatB, "Bbb"), app(chatC, "Ccc")]
-        var model = ZoneEditorModel(setup: .standard, selectedID: "bottomRight")
+        var model = ZoneEditorModel(setup: .plain, selectedID: "bottomRight")
         let ranks = model.openRanks(in: "bottomRight", windows: [window(chatC, "Ccc")], screen: screen)
         let rows = model.appIdentifiers(in: "bottomRight", installed: apps, openRanks: ranks)
         XCTAssertEqual(Array(rows.suffix(2)), ["com.example.chatc", "com.example.chatb"])
@@ -167,7 +167,7 @@ final class RecentUseOrderTests: XCTestCase {
                     InstalledApp(name: "Finder", info: S.finder, lastUsed: now),
                     InstalledApp(name: "Zebra", info: S.unknown),
                     InstalledApp(name: "Other", info: S.other)]
-        let model = ZoneEditorModel(setup: .standard, selectedID: "middle")
+        let model = ZoneEditorModel(setup: .plain, selectedID: "middle")
         XCTAssertEqual(model.columns(in: "middle", installed: apps).around,
                        ["com.apple.finder", "com.anthropic.claudefordesktop", "com.example.other", "com.example.unknown"])
     }

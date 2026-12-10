@@ -21,12 +21,13 @@ final class DockAppsTests: XCTestCase {
                     app("com.apple.systempreferences")]
         let setup = ArrangeSetup.standard.withDockApps(dock, seen: nil)
         XCTAssertEqual(listed(setup, "topLeft"), ["com.google.Chrome"])
-        XCTAssertEqual(listed(setup, "topRight"), ["com.apple.Music"])
+        // Music is listed in the middle zone of the standard setup (the owner's own setup).
+        XCTAssertEqual(listed(setup, "topRight"), [])
         XCTAssertEqual(listed(setup, "bottomLeft"), ["com.apple.mail", "com.apple.Notes"])
         // A beta build in the Dock keeps the built-in listing that covers it, and is not listed twice.
         XCTAssertEqual(listed(setup, "bottomRight"), ["com.apple.MobileSMS", "com.facebook.messenger.desktop"])
         // T3 Code is not in this Dock, so it is not listed.
-        XCTAssertEqual(listed(setup, "middle"), ["com.apple.systempreferences"])
+        XCTAssertEqual(listed(setup, "middle"), ["com.apple.Music", "com.apple.systempreferences"])
         XCTAssertEqual(setup, setup.normalized())
         // Listing an app does not change its zone.
         for info in dock {
@@ -62,7 +63,7 @@ final class DockAppsTests: XCTestCase {
         var edited = ArrangeSetup.standard
         edited.zones[0].apps.append(ZoneApp(bundleIdentifier: "com.example.kept", size: .small))
         let setup = edited.withDockApps([app("com.apple.Safari", browser: true)], seen: nil)
-        XCTAssertEqual(listed(setup, "topLeft"), ["com.example.kept", "com.apple.Safari"])
+        XCTAssertEqual(listed(setup, "topLeft"), ["com.ardia.browser", "com.example.kept", "com.apple.Safari"])
         XCTAssertEqual(listed(setup, "bottomRight"), listed(.standard, "bottomRight"))
         // An app listed in another zone stays there.
         var moved = ArrangeSetup.standard

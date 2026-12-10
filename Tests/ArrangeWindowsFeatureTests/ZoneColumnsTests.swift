@@ -18,7 +18,7 @@ final class ZoneColumnsTests: XCTestCase {
          installed(S.finder, name: "Finder"), installed(S.unknown, name: "Zebra")]
     }
 
-    private func model() -> ZoneEditorModel { ZoneEditorModel(setup: .standard, selectedID: "middle") }
+    private func model() -> ZoneEditorModel { ZoneEditorModel(setup: .plain, selectedID: "middle") }
 
     private func listed(_ model: ZoneEditorModel, _ id: Zone.ID = "middle") -> [String] {
         model.setup.zone(id: id)?.apps.map(\.bundleIdentifier) ?? []
@@ -65,15 +65,17 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertEqual(columns.placedAround, 0)
     }
 
-    func testAListedAppWithNoRoleIsInItsUsualColumnInTheListOrder() {
+    func testAListedAppWithNoRoleIsAroundInTheListOrder() {
+        // An app is main only when it is listed as main (the owner's request of 9 December 2026:
+        // "Remove all special cases"), so Word with no role is around, as any other app.
         var model = model()
         model.addApp("com.microsoft.Word", to: "middle", at: 0)
         model.addApp("com.example.unknown", to: "middle")
         let columns = model.columns(in: "middle", installed: apps)
-        XCTAssertEqual(columns.main, ["com.microsoft.Word", "com.t3tools.t3code"])
-        XCTAssertEqual(columns.placedMain, 2)
-        XCTAssertEqual(columns.around, ["com.example.unknown", "com.apple.finder"])
-        XCTAssertEqual(columns.placedAround, 1)
+        XCTAssertEqual(columns.main, ["com.t3tools.t3code"])
+        XCTAssertEqual(columns.placedMain, 1)
+        XCTAssertEqual(columns.around, ["com.microsoft.Word", "com.example.unknown", "com.apple.finder"])
+        XCTAssertEqual(columns.placedAround, 2)
     }
 
     // MARK: Drag and drop
@@ -256,9 +258,9 @@ final class ZoneColumnsTests: XCTestCase {
         XCTAssertTrue((xs.maxWidth...medium.maxWidth).contains(small.maxWidth))
     }
 
-    func testAChosenSizeReplacesTheAppsOwnSizeAndKeepsItsLeastWidth() {
+    func testAChosenSizeReplacesTheSizeForOtherApps() {
         let reference = AppProfiles.referenceArea
-        // Messages at Extra large is a browser's size; its own (chat) is smaller.
+        // Messages at Extra large is larger than the size for other apps.
         let own = AppProfiles.size(for: S.messages, otherAppsSize: .extraSmall, screen: reference)
         let chosen = AppProfiles.size(for: S.messages, otherAppsSize: .extraSmall, chosen: .extraLarge, screen: reference)
         XCTAssertEqual(chosen, ZoneWindowSize.extraLarge.rule.size(on: reference))
@@ -266,9 +268,10 @@ final class ZoneColumnsTests: XCTestCase {
         // The same choice is smaller on a laptop: it scales with the screen.
         XCTAssertLessThan(AppProfiles.size(for: S.messages, otherAppsSize: .extraSmall, chosen: .extraLarge,
                                            screen: AppProfiles.compactArea).width, chosen.width)
-        // Extra small never goes under what the app needs to show its panes (Mail: 914).
-        XCTAssertGreaterThanOrEqual(AppProfiles.size(for: S.mail, otherAppsSize: .medium, chosen: .extraSmall,
-                                                     screen: AppProfiles.compactArea).width, 914)
+        // No app has a least width of its own: Mail at Extra small is the template's size.
+        XCTAssertEqual(AppProfiles.size(for: S.mail, otherAppsSize: .medium, chosen: .extraSmall,
+                                        screen: AppProfiles.compactArea),
+                       ZoneWindowSize.extraSmall.rule.size(on: AppProfiles.compactArea))
     }
 
     // MARK: Old saved values
@@ -305,7 +308,7 @@ final class ZoneColumnsTests: XCTestCase {
         let suite = "ZoneColumnsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ArrangeSetup.standard)) as! [String: Any]
+        var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ArrangeSetup.plain)) as! [String: Any]
         var zones = object["zones"] as! [[String: Any]]
         let middle = zones.firstIndex { $0["id"] as? String == "middle" }!
         zones[middle]["apps"] = [["bundleIdentifier": "com.t3tools.t3code", "role": "main", "shape": "document"],
@@ -396,7 +399,7 @@ final class ZoneColumnsTests: XCTestCase {
 
     /// Start at and Direction set where the round begins, and the list still sets who goes first.
     func testTheFirstAroundAppGoesToTheChosenStart() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].layout = .mainAndAround(MainAndAround(start: .bottomLeft, direction: .anticlockwise))
         setup.zones[middle].apps = [entry(S.t3, .main), entry(b, .around), entry(a, .around)]
@@ -434,7 +437,7 @@ final class ZoneColumnsTests: XCTestCase {
     private func stackPlan(firstBoat: FirstPlace = .top, front: Int? = nil,
                            boatOverlap: Double = Double(WindowLayout.boatOverlap),
                            windows: [AppInfo] = [S.t3, S.butter, S.word]) -> ArrangePlanner.Plan {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].apps = [entry(S.t3, .main), entry(S.butter, .main), entry(S.word, .main)]
         setup.zones[middle].layout = .mainAndAround(MainAndAround(firstBoat: firstBoat))
@@ -448,7 +451,7 @@ final class ZoneColumnsTests: XCTestCase {
     /// Boat or oar for other apps (`ArrangeSetup.otherAppsRole`): it decides for an app that no
     /// zone lists, in the planner and in the menus alike; a listed app keeps its own role.
     func testTheRoleForOtherApps() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].apps = [entry(S.t3, .main)]
         func role(_ info: AppInfo, _ setup: ArrangeSetup) -> (planned: Bool, shown: AppRole) {
@@ -558,7 +561,7 @@ final class ZoneColumnsTests: XCTestCase {
     /// lower. Either way the first is in front (raised last) and is place 1.
     func testTheDiagonalSortOrder() {
         func plan(_ first: FirstPlace) -> ArrangePlanner.Plan {
-            var setup = ArrangeSetup.standard
+            var setup = ArrangeSetup.plain
             let corner = setup.zones.firstIndex { $0.id == "bottomRight" }!
             XCTAssertEqual(setup.zones[corner].firstPlace, .bottom)
             setup.zones[corner].firstPlace = first

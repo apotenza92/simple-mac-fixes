@@ -163,7 +163,8 @@ final class ZoneEngineTests: XCTestCase {
                             let label = "\(screen.name) \(room) \(anchor) \(count) of \(apps.map { $0.bundleIdentifier ?? "" })"
                             for (index, frame) in frames.enumerated() {
                                 XCTAssertTrue(inner.contains(frame), "\(label): \(frame) is outside the room")
-                                let mains = apps.prefix(count).filter(AppProfiles.isHull).count
+                                let zones = AppZones(setup: setup)
+                                let mains = apps.prefix(count).filter { PlanApp(info: $0, zones: zones, screen: screen.area.size).isHull }.count
                                 guard roomRect.width >= (mains >= 2 ? 2560 : 1920), roomRect.height >= 1000 else { continue }
                                 // Every window keeps its own size and lies 70% over the main window
                                 // (the owner's requests). In a zone at a corner place, a window pulled
@@ -254,12 +255,12 @@ final class ZoneEngineTests: XCTestCase {
         XCTAssertGreaterThan(less.satellites[0].frame.maxX - less.hull.maxX,
                              standard.satellites[0].frame.maxX - standard.hull.maxX)
         // Through the planner: the Oars Overlap reaches the star.
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         setup.zones[middle].layout = .mainAndAround(MainAndAround(aroundShare: 0.4))
         setup.overlaps = Overlaps(boats: Overlaps.standard.boats, oars: 0.4, diagonal: Overlaps.standard.diagonal)
         let apps = [S.t3, S.unknown]
-        let before = plan(apps, area: S.large, setup: .standard).targets.first { $0.id == 1 }!
+        let before = plan(apps, area: S.large, setup: .plain).targets.first { $0.id == 1 }!
         let after = plan(apps, area: S.large, setup: setup).targets.first { $0.id == 1 }!
         XCTAssertEqual(after.frame.size, before.frame.size)
         XCTAssertNotEqual(after.frame, before.frame)
@@ -269,7 +270,7 @@ final class ZoneEngineTests: XCTestCase {
     /// main window; a listed shape sets the size.
     func testListedRolesAndShapes() {
         let apps = [S.t3, S.butter, S.finder, S.unknown]
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         // Butter Paper first: now it goes to the right middle.
         setup.zones[middle].apps = [ZoneApp(bundleIdentifier: "com.butterpaper.desktop", role: .main),
@@ -304,7 +305,7 @@ final class ZoneEngineTests: XCTestCase {
 
     /// Ranks come from the zone's list: the first listed app is lowest and in front.
     func testRanksFollowTheZoneList() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let chat = setup.zones.firstIndex { $0.id == "bottomRight" }!
         setup.zones[chat].apps = ["org.whispersystems.signal-desktop", "com.apple.MobileSMS"].map { ZoneApp(bundleIdentifier: $0) }
         let result = plan([S.messages, S.signal], area: S.large, setup: setup, depths: [0, 1])
@@ -316,7 +317,7 @@ final class ZoneEngineTests: XCTestCase {
     /// Zones are raised in the setup's order; the last zone is raised again after any earlier
     /// group, whichever zone it is.
     func testTheLastZoneIsRaisedAgain() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         // The middle first, chat last.
         let middle = setup.zones.remove(at: setup.zones.firstIndex { $0.id == "middle" }!)
         setup.zones.insert(middle, at: 0)
@@ -336,7 +337,7 @@ final class ZoneEngineTests: XCTestCase {
     /// the setup's order, also when nothing else was raised but a window of another zone is in
     /// front of one of its windows.
     func testTheZoneOfTheWindowInUseComesInFront() {
-        let setup = ArrangeSetup.standard
+        let setup = ArrangeSetup.plain
         // Messages (chat) in use; Mail and Notes (bottom left) and an unknown app (middle) in front of WhatsApp.
         let apps = [S.notes, S.mail, S.messages, S.whatsapp, S.unknown]
         let result = plan(apps, area: S.large, setup: setup, depths: [2, 3, 0, 4, 1], front: 2)

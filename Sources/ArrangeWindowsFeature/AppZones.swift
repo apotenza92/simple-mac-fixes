@@ -2,8 +2,8 @@ import Foundation
 
 /// Which zone each app's windows go to. In order: a zone that lists the app, the zone for other
 /// apps when the person took the app out of every list (`ArrangeSetup.followsOtherApps`), the app's kind
-/// (a fixed list of well-known apps, then its own category, then whether it is a browser, then
-/// large work apps), the zone that takes that kind, and last the zone that takes every other app.
+/// (its own category, then whether it is a browser), the zone that takes that kind, and last the
+/// zone that takes every other app.
 /// Built once for each arrange, so sorting an app is a few dictionary reads.
 public struct AppZones: Sendable {
     public let setup: ArrangeSetup
@@ -64,38 +64,14 @@ public struct AppZones: Sendable {
         AppZones(setup: setup).zone(for: app)
     }
 
-    /// The kind of an app, from the app alone: no setup counts here.
+    /// The kind of an app, from the app alone: no setup counts here. Only generic facts count:
+    /// the app's own category, then whether it opens web pages. No app has a kind of its own
+    /// (the owner's request of 9 December 2026: "Remove all special cases").
     public static func kind(for app: AppInfo) -> AppKind {
-        if let id = app.bundleIdentifier, let kind = longestMatch(id, in: knownKindsByLowercase) { return kind }
         if let category = app.category, let kind = categoryKinds[category] { return kind }
         if app.isBrowser { return .browsers }
-        return AppProfiles.shape(for: app) == .document ? .work : .other
+        return .other
     }
-
-    /// Apps whose category does not say where they belong. "Productivity" holds Mail and
-    /// Calendar but also Word and Excel, so it sorts nothing by itself.
-    public static let knownKinds: [String: AppKind] = {
-        var known: [String: AppKind] = [:]
-        let lists: [AppKind: [String]] = [
-            .browsers: ["com.ardia.browser"],
-            .reading: ["io.raindrop.macapp", "com.apple.podcasts", "com.ranchero.NetNewsWire-Evergreen"],
-            // Finder is a work app at the user's request.
-            .work: ["com.t3tools.t3code", "com.anthropic.claudefordesktop", "com.microsoft.Word",
-                    "com.microsoft.Excel", "com.butterpaper.desktop", "com.apple.finder"],
-            .planning: [
-                "com.apple.mail", "com.apple.Notes", "com.apple.reminders", "com.apple.iCal",
-                "com.apple.AddressBook", "com.microsoft.Outlook", "com.microsoft.onenote.mac", "md.obsidian",
-                "com.flexibits.fantastical2.mac", "com.culturedcode.ThingsMac", "com.todoist.mac.Todoist",
-                "com.omnigroup.OmniFocus4", "com.mimestream.Mimestream", "com.readdle.SparkDesktop",
-            ],
-            .chat: ["com.apple.mobilephone", "com.tinyspeck.slackmacgap", "com.microsoft.teams2",
-                    "us.zoom.xos", "ru.keepcoder.Telegram"],
-        ]
-        for (kind, ids) in lists {
-            for id in ids { known[id] = kind }
-        }
-        return known
-    }()
 
     static let categoryKinds: [String: AppKind] = [
         "public.app-category.social-networking": .chat,
@@ -105,9 +81,6 @@ public struct AppZones: Sendable {
         "public.app-category.video": .reading,
         "public.app-category.entertainment": .reading,
     ]
-
-    private static let knownKindsByLowercase = Dictionary(
-        uniqueKeysWithValues: knownKinds.map { ($0.key.lowercased(), $0.value) })
 
     /// The value for the longest listed identifier that matches (table keys in lower case): the
     /// identifier itself or one of its parents, so a beta (`com.example.app.beta`) matches

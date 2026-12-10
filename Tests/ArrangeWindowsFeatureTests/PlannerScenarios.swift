@@ -17,7 +17,7 @@ struct Scenario {
     let name: String
     let area: CGRect
     let gap: CGFloat
-    let windows: [SampleWindow]
+    var windows: [SampleWindow]
     /// The zones. The ultrawide scenarios were recorded when an ultrawide got two middles by
     /// itself; now they set Main slots to 2 (`Sample.twoMainSlots`) and give the same plans.
     var setup: ArrangeSetup = .standard
@@ -55,7 +55,8 @@ enum Sample {
     static let other = app("com.example.other")
 
     /// One window for each app in the list: the window's id is its place in the list, the
-    /// frame is spread over the screen, the depth is a fixed shuffle (no two the same).
+    /// frame is spread over the screen, the depth is a fixed shuffle (no two the same). Every
+    /// window is 900 × 650, so a test of a layout rule has windows of one size.
     static func windows(_ apps: [AppInfo], in area: CGRect, depths: [Int]? = nil,
                         kept: [Int: CGSize] = [:]) -> [SampleWindow] {
         apps.enumerated().map { index, app in
@@ -219,6 +220,23 @@ enum Sample {
                                                      3: CGSize(width: 1300, height: 900)]),
                              setup: twoMainSlots))
         list.append(Scenario(name: "nothing", area: large, gap: 8, windows: []))
-        return list
+        // Each window keeps its own size, so the windows of the golden plans have sizes that
+        // differ (the owner's request of 9 December 2026).
+        return list.map { $0.varied() }
+    }
+}
+
+extension Scenario {
+    /// The same windows with sizes that differ: 700 to 1799 wide and 480 to 1039 high, by the
+    /// window's id. Some are larger than X Large on a small screen.
+    func varied() -> Scenario {
+        var copy = self
+        copy.windows = windows.map { window in
+            var frame = window.frame
+            frame.size = CGSize(width: CGFloat(700 + (window.id * 211) % 1100),
+                                height: CGFloat(480 + (window.id * 97) % 560))
+            return SampleWindow(id: window.id, app: window.app, frame: frame, depth: window.depth, kept: window.kept)
+        }
+        return copy
     }
 }

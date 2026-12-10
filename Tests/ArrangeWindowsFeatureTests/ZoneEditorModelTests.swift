@@ -6,7 +6,23 @@ import XCTest
 /// words of the delete question.
 final class ZoneEditorModelTests: XCTestCase {
     private func model(selected: Zone.ID? = nil) -> ZoneEditorModel {
-        ZoneEditorModel(setup: .standard, selectedID: selected)
+        ZoneEditorModel(setup: .plain, selectedID: selected)
+    }
+
+    /// No app has a kind of its own (the owner's request of 9 December 2026: "Remove all special
+    /// cases"), so no app goes to Bottom left by itself in the standard zones. In this setup Bottom
+    /// left also takes reading apps, and `outlook` has the news category, so it goes there by its kind.
+    private func readingInBottomLeft(selected: Zone.ID? = nil) -> ZoneEditorModel {
+        var setup = ArrangeSetup.plain
+        for index in setup.zones.indices {
+            if setup.zones[index].id == "topRight" { setup.zones[index].takes = [] }
+            if setup.zones[index].id == "bottomLeft" { setup.zones[index].takes.insert(.reading) }
+        }
+        return ZoneEditorModel(setup: setup.normalized(), selectedID: selected)
+    }
+
+    private func outlook(name: String? = nil) -> InstalledApp {
+        installed("com.microsoft.Outlook", name: name, category: "public.app-category.news")
     }
 
     private func installed(_ id: String, name: String? = nil, category: String? = nil,
@@ -57,13 +73,13 @@ final class ZoneEditorModelTests: XCTestCase {
     /// The window shows neither Room nor Size for other apps. Every zone has the whole screen
     /// and one size for other apps, Medium (the owner's request: each place had its own before).
     func testTheSizeForOtherAppsIsThePersonsChoiceInEveryZone() throws {
-        var model = model()
+        var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
         XCTAssertNil(model.setup.otherAppsSize)
         model.setOtherAppsSize(.large)
         XCTAssertEqual(model.setup.otherAppsSize, .large)
         for zone in model.setup.zones {
             XCTAssertEqual(zone.otherAppsSize, .large, zone.id)
-            XCTAssertEqual(model.shownSize(of: "com.example.plain", in: zone.id, info: nil), .large, zone.id)
+            XCTAssertEqual(model.shownSize(of: "com.example.standard", in: zone.id, info: nil), .large, zone.id)
         }
         // It stays through a save and a load.
         let loaded = try JSONDecoder().decode(ArrangeSetup.self, from: JSONEncoder().encode(model.setup)).normalized()
@@ -103,7 +119,7 @@ final class ZoneEditorModelTests: XCTestCase {
     }
 
     func testEveryZoneHasTheSameSizeForOtherApps() {
-        XCTAssertEqual(ZoneWindowSize.usual, .small)
+        XCTAssertEqual(ZoneWindowSize.usual, .medium)
         for zone in ArrangeSetup.standard.zones {
             XCTAssertEqual(zone.otherAppsSize, .usual, zone.id)
         }
@@ -156,7 +172,7 @@ final class ZoneEditorModelTests: XCTestCase {
         model.setStepsAcrossCorner(true, for: "top")
         XCTAssertEqual(model.setup.zone(id: "top")?.layout, .diagonal)
         // A saved Diamond becomes Diagonal: across a corner, plain elsewhere.
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         setup.zones[0].layout = .diamond
         setup.zones[4].layout = .diamond
         XCTAssertEqual(setup.normalized().zones[0].layout, .cornerSteps)
@@ -179,13 +195,13 @@ final class ZoneEditorModelTests: XCTestCase {
     /// The three Overlap settings are global (the owner's request of 9 December 2026): one value
     /// each for every zone, in whole percents inside 0% to 100%, and the defaults are no choice.
     func testOverlapsAreGlobal() {
-        var model = model()
+        var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
         XCTAssertNil(model.setup.overlaps)
-        XCTAssertEqual(model.setup.overlapsInUse, Overlaps(boats: 0.9, oars: 0.5, diagonal: 0.9))
+        XCTAssertEqual(model.setup.overlapsInUse, Overlaps(boats: 0.9, oars: 0.8, diagonal: 0.9))
         model.setOverlaps(Overlaps(boats: 0.8, oars: 0.333, diagonal: 7))
         XCTAssertEqual(model.setup.overlaps, Overlaps(boats: 0.8, oars: 0.33, diagonal: 1))
         model.setOverlaps(Overlaps(boats: -1, oars: .nan, diagonal: 0.9))
-        XCTAssertEqual(model.setup.overlaps, Overlaps(boats: 0, oars: 0.5, diagonal: 0.9))
+        XCTAssertEqual(model.setup.overlaps, Overlaps(boats: 0, oars: 0.8, diagonal: 0.9))
         model.setOverlaps(.standard)
         XCTAssertNil(model.setup.overlaps)
         XCTAssertEqual(model.setup, ArrangeSetup.standard)
@@ -301,8 +317,8 @@ final class ZoneEditorModelTests: XCTestCase {
     }
 
     func testMoveAppFromAutomaticListsItAtTheEndOfTheTarget() {
-        var model = model()
-        let outlook = installed("com.microsoft.Outlook")
+        var model = readingInBottomLeft()
+        let outlook = outlook()
         XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft", "sorted by its kind, in no list")
         model.moveApp("com.microsoft.Outlook", to: "topRight")
         XCTAssertEqual(model.setup.zone(id: "topRight")?.apps.last?.bundleIdentifier, "com.microsoft.Outlook")
@@ -377,8 +393,8 @@ final class ZoneEditorModelTests: XCTestCase {
     /// A role or a size on an app that is not listed yet lists it, at the end of the zone's list,
     /// with that value. Going back to the usual value on such an app lists nothing.
     func testARoleOrASizeListsAnAppThatIsNotListedYet() {
-        var model = model()
-        let outlook = installed("com.microsoft.Outlook")
+        var model = readingInBottomLeft()
+        let outlook = outlook()
         XCTAssertEqual(model.zoneID(for: outlook), "bottomLeft", "sorted there by its kind")
         model.setAppSize(.extraSmall, for: "com.microsoft.Outlook", in: "bottomLeft")
         XCTAssertEqual(model.setup.zone(id: "bottomLeft")?.apps.last,
@@ -412,8 +428,8 @@ final class ZoneEditorModelTests: XCTestCase {
     // MARK: The one list of apps
 
     func testTheListHasTheListedAppsInTheirOrderThenTheOthersByName() {
-        var model = model(selected: "bottomLeft")
-        let apps = [installed("com.microsoft.Outlook", name: "Outlook"), installed("com.apple.Notes", name: "Notes"),
+        var model = readingInBottomLeft(selected: "bottomLeft")
+        let apps = [outlook(name: "Outlook"), installed("com.apple.Notes", name: "Notes"),
                     installed("com.apple.news", name: "Aardvark", category: "public.app-category.productivity")]
         let sorted = model.automaticApps(in: "bottomLeft", installed: apps).map(\.id)
         XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: apps),
@@ -430,10 +446,10 @@ final class ZoneEditorModelTests: XCTestCase {
     /// A drop counts only the listed apps above it.
     func testADragListsTheAppAtThePlaceAmongTheListedAppsAbove() {
         let apps = [installed("com.example.alpha", name: "Alpha", category: "public.app-category.productivity"),
-                    installed("com.microsoft.Outlook", name: "Outlook")]
+                    outlook(name: "Outlook")]
         // Bottom left lists Mail, Calendar, Notes, Reminders (rows 0 to 3). Outlook is row 4.
         func model() -> ZoneEditorModel {
-            let model = ZoneEditorModel(setup: .standard, selectedID: "bottomLeft")
+            let model = readingInBottomLeft(selected: "bottomLeft")
             XCTAssertEqual(model.appIdentifiers(in: "bottomLeft", installed: apps).last, "com.microsoft.Outlook")
             return model
         }
@@ -478,7 +494,7 @@ final class ZoneEditorModelTests: XCTestCase {
     func testADragOfAnAppFromAnotherZoneWorksThroughItsRowOnlyInItsOwnZone() {
         // An app in the list of this zone only: the rows are this zone's.
         let apps = [installed("com.example.alpha", name: "Alpha"), installed("com.example.beta", name: "Beta")]
-        var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
+        var model = ZoneEditorModel(setup: .plain, selectedID: "middle")
         XCTAssertEqual(model.appIdentifiers(in: "middle", installed: apps), ["com.t3tools.t3code", "com.example.alpha", "com.example.beta"])
         // The second row of the others goes above T3 Code: it is first in the list.
         model.moveAppRow(from: 2, to: 0, in: "middle", installed: apps)
@@ -512,20 +528,20 @@ final class ZoneEditorModelTests: XCTestCase {
     // MARK: What sorting gives
 
     func testAutomaticAppsAreTheOnesNoListNamesSortedByName() {
-        let model = model()
+        let model = readingInBottomLeft()
         func app(_ id: String, _ name: String, browser: Bool = false) -> InstalledApp {
             installed(id, name: name, browser: browser)
         }
         let apps = [
             app("com.apple.mail", "Mail"),                           // listed in Bottom left
             app("com.apple.reminders", "Reminders"),                 // listed
-            app("com.microsoft.Outlook", "Outlook"),                 // planning kind
+            outlook(name: "Outlook"),                                // reading kind, here in Bottom left
             app("com.example.alpha", "Alpha"),                       // every other app
             app("com.apple.Safari", "Safari", browser: true),        // browsers kind
             app("com.example.unknown", "Zed"),                       // every other app
             app("com.example.other", "Beta"),                        // every other app
             app("com.t3tools.t3code", "T3 Code"),                    // listed in Middle
-            app("com.microsoft.Word", "Word"),                       // work kind
+            app("com.microsoft.Word", "Word"),                       // every other app
         ]
         XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: apps).map(\.id), ["com.microsoft.Outlook"])
         XCTAssertEqual(model.automaticApps(in: "topLeft", installed: apps).map(\.id), ["com.apple.Safari"])
@@ -535,8 +551,8 @@ final class ZoneEditorModelTests: XCTestCase {
     }
 
     func testListingAnAutomaticAppTakesItOutOfTheAutomaticRows() {
-        var model = model()
-        let outlook = installed("com.microsoft.Outlook")
+        var model = readingInBottomLeft()
+        let outlook = outlook()
         XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]).count, 1)
         model.addApp("com.microsoft.Outlook", to: "bottomLeft")
         XCTAssertEqual(model.automaticApps(in: "bottomLeft", installed: [outlook]), [])
@@ -572,32 +588,28 @@ final class ZoneEditorModelTests: XCTestCase {
 
     // MARK: The size that the menu shows
 
-    func testTheShownSizeIsTheChosenSizeElseTheNearestToTheAppsShape() {
+    func testTheShownSizeIsTheChosenSizeElseTheSizeForOtherApps() {
         var model = model()
-        let cases: [(String, String?, ZoneWindowSize)] = [
-            ("com.apple.MobileSMS", "public.app-category.social-networking", .small),      // no size of its own
-            ("com.apple.mail", nil, .medium),                                              // the owner's choice
-            ("com.apple.Music", "public.app-category.music", .small),                      // no size of its own
-            ("com.t3tools.t3code", nil, .small),                                           // no size of its own
-            ("com.ardia.browser", nil, .large),                                            // browser
-            ("com.apple.reminders", nil, .small),                                          // tall list, flipped
+        // No app has a size of its own (the owner's request of 9 December 2026: "Remove all
+        // special cases"): Mail, Ardia and Reminders show Small, as every other app.
+        let cases: [(String, String?)] = [
+            ("com.apple.MobileSMS", "public.app-category.social-networking"), ("com.apple.mail", nil),
+            ("com.apple.Music", "public.app-category.music"), ("com.t3tools.t3code", nil),
+            ("com.ardia.browser", nil), ("com.apple.reminders", nil),
         ]
-        for (id, category, size) in cases {
+        for (id, category) in cases {
             let info = AppInfo(bundleIdentifier: id, category: category, isBrowser: false)
-            XCTAssertEqual(model.shownSize(of: id, in: "middle", info: info), size, id)
+            XCTAssertEqual(model.shownSize(of: id, in: "middle", info: info), .small, id)
+            XCTAssertFalse(model.shownFlipped(of: id, in: "middle", info: info), id)
         }
-        // With no installed app, the identifier alone gives a known shape.
-        XCTAssertEqual(model.shownSize(of: "com.apple.reminders", in: "bottomLeft", info: nil), .small)
-        XCTAssertTrue(model.shownFlipped(of: "com.apple.reminders", in: "bottomLeft", info: nil))
         // A size the person chose wins.
-        model.setAppSize(.small, for: "com.apple.mail", in: "bottomLeft")
-        XCTAssertEqual(model.shownSize(of: "com.apple.mail", in: "bottomLeft", info: nil), .small)
+        model.setAppSize(.medium, for: "com.apple.mail", in: "bottomLeft")
+        XCTAssertEqual(model.shownSize(of: "com.apple.mail", in: "bottomLeft", info: nil), .medium)
     }
 
     func testAnAppWithNoShapeShowsItsZonesSizeForOtherApps() {
         let model = model()
         let info = AppInfo(bundleIdentifier: "com.example.plain", category: nil, isBrowser: false)
-        XCTAssertNil(AppProfiles.shape(for: info))
         for zone in model.setup.zones {
             XCTAssertEqual(model.shownSize(of: "com.example.plain", in: zone.id, info: info), zone.otherAppsSize, zone.id)
         }
@@ -610,7 +622,7 @@ final class ZoneEditorModelTests: XCTestCase {
         model.chooseAppSize(.small, for: "com.apple.podcasts", in: "topRight", info: nil)
         XCTAssertEqual(model, before, "an app is not listed for no reason")
         // Mail is listed with no size: its shown size changes nothing too.
-        model.chooseAppSize(.medium, for: "com.apple.mail", in: "bottomLeft", info: nil)
+        model.chooseAppSize(.small, for: "com.apple.mail", in: "bottomLeft", info: nil)
         XCTAssertEqual(model, before)
     }
 
@@ -644,10 +656,6 @@ final class ZoneEditorModelTests: XCTestCase {
             let wide = step.rule.size(on: portrait)
             XCTAssertEqual(AppProfiles.flippedSize(step, screen: portrait), CGSize(width: wide.height, height: wide.width))
         }
-        // Never narrower than the app's least width (Finder's toolbar).
-        let finder = AppInfo(bundleIdentifier: "com.apple.finder", category: nil, isBrowser: false)
-        XCTAssertEqual(AppProfiles.size(for: finder, otherAppsSize: .small, flipped: true,
-                                        screen: AppProfiles.referenceArea).width, 900)
     }
 
     func testEveryFlippedSizeHasItsOwnHeight() {
@@ -672,8 +680,8 @@ final class ZoneEditorModelTests: XCTestCase {
     func testTheFlipSwitchSavesOnlyAChange() {
         var model = model()
         let before = model
-        // Reminders is flipped by itself: turning it on changes nothing.
-        model.chooseAppFlipped(true, for: "com.apple.reminders", in: "bottomLeft", info: nil)
+        // No app is flipped by itself: turning it off changes nothing.
+        model.chooseAppFlipped(false, for: "com.apple.reminders", in: "bottomLeft", info: nil)
         XCTAssertEqual(model, before)
         // Mail is not: turning it on saves it, and off again saves no choice.
         model.chooseAppFlipped(true, for: "com.apple.mail", in: "bottomLeft", info: nil)
@@ -761,7 +769,7 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertFalse(model.setup.zone(id: "middle")!.takes.contains(.other))
         XCTAssertTrue(model.setup.zone(id: "middle")!.takes.contains(.work), "its other kinds stay")
         XCTAssertEqual(model.setup.zone(id: "topRight")!.takes, [.reading, .other])
-        XCTAssertEqual(model.setup.zones.map(\.apps), ArrangeSetup.standard.zones.map(\.apps), "the lists stay")
+        XCTAssertEqual(model.setup.zones.map(\.apps), ArrangeSetup.plain.zones.map(\.apps), "the lists stay")
         assertValid(model)
         // The same zone again, or a zone that is not there, changes nothing.
         let after = model
@@ -802,7 +810,7 @@ final class ZoneEditorModelTests: XCTestCase {
         // The sample is drawn from the real planner on each, and every zone has a block.
         for screen in ZonePreviewScreen.allCases {
             let area = screen.area(thisScreen: nil)
-            let sample = ZoneSample.make(setup: .standard, screen: area)
+            let sample = ZoneSample.make(setup: .plain, screen: area)
             XCTAssertEqual(sample.blocks.count, 9, screen.title)
             XCTAssertEqual(sample.screen, area)
         }
@@ -832,7 +840,7 @@ final class ZoneEditorModelTests: XCTestCase {
 }
 
 final class LastZoneRaiseTests: XCTestCase {
-    private func entries(_ list: [(AppInfo, Int)], setup: ArrangeSetup = .standard) -> [PlanEntry] {
+    private func entries(_ list: [(AppInfo, Int)], setup: ArrangeSetup = .plain) -> [PlanEntry] {
         let zones = AppZones(setup: setup)
         return list.enumerated().map { index, item in
             PlanEntry(id: index, frame: CGRect(x: CGFloat(index) * 50, y: 100, width: 900, height: 650), depth: item.1,
@@ -853,7 +861,7 @@ final class LastZoneRaiseTests: XCTestCase {
     /// A zone with no listed apps has no order of its own, so it is not raised, unless it is the
     /// last zone and an earlier group was raised.
     func testAZoneWithNoListedAppsIsRaisedLastWhenItIsTheLastZone() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let topLeft = setup.zones.remove(at: 0)
         setup.zones.append(topLeft) // browsers now in front of everything
         // Chat out of order (Signal in front of Messages) and two browser windows.
@@ -866,7 +874,7 @@ final class LastZoneRaiseTests: XCTestCase {
 
     /// The same zone, last, is not raised when nothing before it was.
     func testAZoneWithNoListedAppsIsNotRaisedWhenNothingBeforeIt() {
-        var setup = ArrangeSetup.standard
+        var setup = ArrangeSetup.plain
         let topLeft = setup.zones.remove(at: 0)
         setup.zones.append(topLeft)
         let list = entries([(Sample.chrome, 5), (Sample.chrome, 6), (Sample.messages, 0), (Sample.signal, 1)], setup: setup)
