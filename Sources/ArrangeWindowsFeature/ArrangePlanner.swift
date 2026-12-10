@@ -1,23 +1,29 @@
 import CoreGraphics
 
 /// What the planner needs to know about an app, worked out from the app's bundle, the zones
-/// (`AppZones`) and the tables in `AppProfiles`.
+/// (`AppZones`) and the sizes in `AppProfiles`.
 public struct PlanApp: Sendable, Equatable {
     /// The zone its windows go to.
     public var zone: Zone.ID
-    /// The size of the app's windows on this screen (`AppProfiles.size`).
+    /// The size to ask for the window on this screen. An arrange gives each window its own size
+    /// (`AppProfiles.ownSize`, `sized`). `init(info:zones:screen:)` gives the app's size
+    /// (`AppProfiles.size`).
     public var size: CGSize
     /// Its place in its zone's list, when the zone lists it (`AppZones.rank`).
     public var rank: Int?
-    /// Never the hull when no hull app is open (Finder, or an app set to Around).
+    /// Never the hull when no hull app is open (an app listed as Around).
     public var neverHull: Bool
-    /// The least size of its windows, also round the hull (Finder's toolbar).
+    /// The least size of its windows, also round the hull. No app has one of its own now; the
+    /// sizes that apps keep are learnt (`KeptSizeStore`).
     public var least: CGSize?
     /// A main app (engine word: hull): its windows stack in the middle of a Main and around zone.
     public var isHull: Bool
     /// Its place in its zone's list when it is a listed main app. With several main slots and a
     /// hull for each, the lowest is hull 1 (T3 Code in the standard zones).
     public var mainRank: Int?
+    /// The person chose a size or an orientation for the app (the Zones tab or the menu bar
+    /// menu). Then `sized` keeps that size.
+    public var hasChosenSize: Bool = false
 
     public init(zone: Zone.ID, size: CGSize, rank: Int? = nil, neverHull: Bool = false,
                 least: CGSize? = nil, isHull: Bool = false, mainRank: Int? = nil) {
@@ -32,12 +38,12 @@ public struct PlanApp: Sendable, Equatable {
 
     /// The app's facts on a screen whose usable area has the size `screen`. Its role is the one
     /// listed for it, else the one chosen for other apps (`ArrangeSetup.roleForOtherApps`). A
-    /// listed app with no role is main when its own shape is a document's.
+    /// listed app with no role is around: an app is main only when a zone lists it as main.
     public init(info: AppInfo, zones: AppZones, screen: CGSize) {
         let listing = zones.listing(for: info)
         let zone = zones.setup.zones[listing?.zone ?? zones.zoneIndex(for: info)]
         let role = listing.map { $0.app.role } ?? .some(zones.setup.roleForOtherApps)
-        let isMain = role.map { $0 == .main } ?? (AppProfiles.shape(for: info) == .document)
+        let isMain = role == .main
         self.init(zone: zone.id,
                   size: AppProfiles.size(for: info, otherAppsSize: zone.otherAppsSize, chosen: listing?.app.size,
                                             flipped: listing?.app.flipped, screen: screen,
@@ -47,8 +53,18 @@ public struct PlanApp: Sendable, Equatable {
                   // is an oar, but its window in front can still be the boat of a middle with
                   // no boat, as before.
                   neverHull: listing?.app.role == .around,
-                  least: AppProfiles.leastSize(for: info), isHull: isMain,
+                  least: nil, isHull: isMain,
                   mainRank: isMain ? listing?.rank : nil)
+        hasChosenSize = listing?.app.size != nil || listing?.app.flipped != nil
+    }
+
+    /// The same facts with the size of one window (`AppProfiles.ownSize`), for the zone plan. An
+    /// app with a size or an orientation that the person chose keeps the size of that choice.
+    public func sized(_ size: CGSize) -> PlanApp {
+        guard !hasChosenSize else { return self }
+        var app = self
+        app.size = size
+        return app
     }
 }
 
@@ -80,6 +96,22 @@ public struct PlanEntry: Sendable, Equatable {
 /// in which order to raise the windows. The arranger reads the windows, asks the planner, then places and raises. Pure
 /// and fast (a few milliseconds for 40 windows), so tests can check the whole plan.
 public enum ArrangePlanner {
+    /// A plan with exactly one window goes to the middle of the usable area, at the size that the
+    /// plan gives it (the owner's request of 9 December 2026: "if i have just an ardi aweb browser
+    /// on another display i'd rather it just be centred instead of being forced into it's top left
+    /// ardia zone"). This rule is for every app. Other plans do not change.
+    public static func centringALoneWindow(_ plan: Plan, area: CGRect, gap: CGFloat) -> Plan {
+        guard plan.targets.count == 1, let target = plan.targets.first else { return plan }
+        let size = target.frame.size
+        let centred = CGRect(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(),
+                             width: size.width, height: size.height)
+        var moved = Plan.Target(id: target.id, zone: target.zone,
+                                frame: WindowLayout.keep(centred, in: area.insetBy(dx: gap, dy: gap)),
+                                freeCorner: target.freeCorner, role: target.role, order: target.order)
+        moved.oar = target.oar
+        return Plan(targets: [moved], raiseGroups: plan.raiseGroups, stacks: plan.stacks)
+    }
+
     public struct Plan: Sendable, Equatable {
         public struct Target: Sendable, Equatable {
             public let id: Int
@@ -446,7 +478,10 @@ public enum ArrangePlanner {
             let fillOrder = Array(star.satellites.indices.prefix(rest.count))
             let order = WindowLayout.order(ranks: rest.map { entries[others[$0]].app.rank },
                                            current: rest.map { entries[others[$0]].frame },
-                                           sizes: rest.map { _ in star.satellites.first?.frame.size ?? satellite },
+                                           // Each window's own size, so a window is matched to the place
+                                           // where it would stand: with sizes that differ, the size of
+                                           // the place matched a window to another place at each arrange.
+                                           sizes: rest.map { sizes[others[$0]] },
                                            slots: star.satellites, fillOrder: fillOrder)
             for (offset, position) in rest.enumerated() { slotFor[position] = order[offset] }
             for (position, index) in others.enumerated() {

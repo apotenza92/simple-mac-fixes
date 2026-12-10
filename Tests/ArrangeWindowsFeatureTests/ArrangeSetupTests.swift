@@ -44,14 +44,24 @@ final class ArrangeSetupTests: XCTestCase {
 
     private static let social = "public.app-category.social-networking"
 
-    /// The removed `AppRegions`, as the reference: the person's choice, the known list, the
-    /// category, then browser or middle.
+    /// The apps that the standard zones list, by region. Only these keep a region of their own:
+    /// the known list (`oldKnown`) was removed with every other per-app rule (the owner's request
+    /// of 9 December 2026: "Remove all special cases").
+    private static let standardListed: [String: String] = [
+        "com.apple.mail": "bottomLeft", "com.apple.iCal": "bottomLeft", "com.apple.Notes": "bottomLeft",
+        "com.apple.reminders": "bottomLeft", "com.apple.MobileSMS": "bottomRight", "com.facebook.archon": "bottomRight",
+        "com.facebook.messenger.desktop": "bottomRight", "net.whatsapp.WhatsApp": "bottomRight",
+        "org.whispersystems.signal-desktop": "bottomRight", "com.t3tools.t3code": "middle",
+    ]
+
+    /// The removed `AppRegions`, as the reference, without its known list: the person's choice,
+    /// the apps that the standard zones list, the category, then browser or middle.
     private struct OldRegions {
         var chosen: [String: String] = [:]
 
         func region(for app: AppInfo) -> String {
             if let id = app.bundleIdentifier,
-               let region = AppProfiles.match(id, in: chosen) ?? AppProfiles.match(id, in: ArrangeSetupTests.oldKnown) {
+               let region = AppProfiles.match(id, in: chosen) ?? AppProfiles.match(id, in: ArrangeSetupTests.standardListed) {
                 return region
             }
             if let category = app.category, let region = ArrangeSetupTests.oldCategories[category] { return region }
@@ -63,7 +73,9 @@ final class ArrangeSetupTests: XCTestCase {
         AppInfo(bundleIdentifier: id, category: category, isBrowser: browser)
     }
 
-    private func zone(_ app: AppInfo, in setup: ArrangeSetup = .standard) -> String {
+    /// The zone of an app in the old built-in setup (`ArrangeSetup.plain`), which the old regions
+    /// are compared with.
+    private func zone(_ app: AppInfo, in setup: ArrangeSetup = .plain) -> String {
         AppZones.zone(for: app, in: setup)
     }
 
@@ -92,7 +104,7 @@ final class ArrangeSetupTests: XCTestCase {
         for region in LegacyRegion.allCases {
             guard let zone = ArrangeSetup.standard.zone(id: region.rawValue) else { return XCTFail(region.rawValue) }
             XCTAssertEqual(zone.name, region.title)
-            XCTAssertEqual(zone.otherAppsSize.size, region.windowSize, region.rawValue)
+            XCTAssertEqual(zone.otherAppsSize, .usual, region.rawValue)
             XCTAssertEqual(zone.anchor.corner, region.corner, region.rawValue)
             XCTAssertEqual(zone.room, .wholeScreen)
             XCTAssertEqual(zone.spacing, .normal)
@@ -109,11 +121,10 @@ final class ArrangeSetupTests: XCTestCase {
         XCTAssertEqual(ArrangeSetup.standard.normalized(), ArrangeSetup.standard)
     }
 
-    func testStandardSortsKnownAppsLikeTheOldRegions() {
-        for (id, region) in Self.oldKnown {
-            XCTAssertEqual(zone(app(id)), region, id)
-            XCTAssertEqual(zone(app(id + ".beta")), region, id + ".beta")
-            XCTAssertEqual(zone(app(id.uppercased())), region, id.uppercased())
+    func testKnownAppsThatNoZoneListsHaveNoZoneOfTheirOwn() {
+        for (id, _) in Self.oldKnown where Self.standardListed[id] == nil {
+            XCTAssertEqual(zone(app(id)), "middle", id)
+            XCTAssertEqual(zone(app(id + ".beta")), "middle", id + ".beta")
         }
     }
 
@@ -207,14 +218,16 @@ final class ArrangeSetupTests: XCTestCase {
         setup.zones[0].takes.insert(.chat)
         setup.zones[3].takes.remove(.chat)
         XCTAssertEqual(zone(app("com.example.chat", category: Self.social), in: setup), "topLeft")
-        XCTAssertEqual(zone(app("com.tinyspeck.slackmacgap"), in: setup), "topLeft")
+        XCTAssertEqual(zone(app("com.tinyspeck.slackmacgap", category: Self.social), in: setup), "topLeft")
+        // No app has a kind of its own: Slack with no category is another app.
+        XCTAssertEqual(zone(app("com.tinyspeck.slackmacgap"), in: setup), "middle")
     }
 
     // MARK: Storage
 
     /// Keep in reach was removed: a setup saved with it loads as before, without it.
     func testASetupSavedWithKeepInReachStillLoads() throws {
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ArrangeSetup.standard)) as? [String: Any])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ArrangeSetup.plain)) as? [String: Any])
         var zones = try XCTUnwrap(json["zones"] as? [[String: Any]])
         for index in zones.indices {
             zones[index]["keepsInReach"] = zones[index]["id"] as? String == "bottomRight"
@@ -223,7 +236,7 @@ final class ArrangeSetupTests: XCTestCase {
         }
         json["zones"] = zones
         let data = try JSONSerialization.data(withJSONObject: json)
-        XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), .standard)
+        XCTAssertEqual(try JSONDecoder().decode(ArrangeSetup.self, from: data), .plain)
     }
 
     func testCodableRoundTrip() throws {
@@ -245,7 +258,7 @@ final class ArrangeSetupTests: XCTestCase {
     /// The Sizes page: the person's limits for a size change the planner's size for it, and the
     /// built-in limits are saved as no choice.
     func testTheSizesPageChangesTheSizes() throws {
-        var model = ZoneEditorModel(setup: .standard)
+        var model = ZoneEditorModel(setup: .plain)
         let laptop = AppProfiles.compactArea
         let other = AppInfo(bundleIdentifier: "com.example.other", category: nil, isBrowser: false)
         let before = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: laptop).size
@@ -269,10 +282,10 @@ final class ArrangeSetupTests: XCTestCase {
         // Back to the built-in limits: saved as no choice, so the setup is the standard one.
         model.setLimit(ZoneWindowSize.small.standardLimit, for: .small)
         XCTAssertNil(model.setup.sizes)
-        XCTAssertEqual(model.setup, .standard)
+        XCTAssertEqual(model.setup, .plain)
         model.setLimit(SizeLimit(share: 0.9, largestWidth: 2000), for: .large)
         model.restoreDefaultSizes()
-        XCTAssertEqual(model.setup, .standard)
+        XCTAssertEqual(model.setup, .plain)
     }
 
     /// Limits outside their ranges come back inside them, and a setup saved with limits loads
@@ -400,11 +413,12 @@ final class ArrangeSetupTests: XCTestCase {
             "com.example.news": "topLeft",
             "com.example.gone": "nowhere",        // names no zone
         ])
-        XCTAssertEqual(setup.zone(id: "middle")?.apps.map(\.bundleIdentifier), ["com.t3tools.t3code", "com.apple.mail"])
+        XCTAssertEqual(setup.zone(id: "middle")?.apps.map(\.bundleIdentifier), ["com.t3tools.t3code", "ai.openclaw.mac", "com.anthropic.claudefordesktop",
+                        "com.microsoft.Outlook", "com.apple.Music", "com.apple.mail"])
         XCTAssertEqual(setup.zone(id: "bottomLeft")?.apps.map(\.bundleIdentifier),
                        ["com.apple.iCal", "com.apple.Notes", "com.apple.reminders"])
         XCTAssertEqual(setup.zone(id: "bottomRight")?.apps.map(\.bundleIdentifier).last, "com.example.chat")
-        XCTAssertEqual(setup.zone(id: "topLeft")?.apps.map(\.bundleIdentifier), ["com.example.news"])
+        XCTAssertEqual(setup.zone(id: "topLeft")?.apps.map(\.bundleIdentifier), ["com.ardia.browser", "com.example.news"])
         XCTAssertEqual(zone(app("com.apple.mail"), in: setup), "middle")
         XCTAssertEqual(zone(app("com.example.chat"), in: setup), "bottomRight")
         XCTAssertEqual(zone(app("com.example.gone"), in: setup), "middle")
@@ -421,7 +435,7 @@ final class ArrangeSetupTests: XCTestCase {
         // The same choices next to one that changes something: only that one moves.
         let mixed = ArrangeSetup.migrated(choices: ["com.apple.mail": "bottomLeft", "net.whatsapp.WhatsApp": "topRight"])
         XCTAssertEqual(mixed.zone(id: "bottomLeft")?.apps, ArrangeSetup.standard.zone(id: "bottomLeft")?.apps)
-        XCTAssertEqual(mixed.zone(id: "topRight")?.apps.map(\.bundleIdentifier), ["net.whatsapp.WhatsApp"])
+        XCTAssertEqual(mixed.zone(id: "topRight")?.apps.map(\.bundleIdentifier), ["com.microsoft.teams2", "net.whatsapp.WhatsApp"])
         XCTAssertFalse(mixed.zone(id: "bottomRight")?.apps.map(\.bundleIdentifier).contains("net.whatsapp.WhatsApp") ?? true)
     }
 

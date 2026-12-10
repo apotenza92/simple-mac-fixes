@@ -80,7 +80,7 @@ final class KeptSizeStoreTests: XCTestCase {
     func testResetSettingsClearsTheStore() {
         let store = KeptSizeStore(defaults: defaults)
         store.remember(kept, app: whatsApp, asked: asked)
-        ArrangeSetup.reset(in: defaults)
+        KeptSizeStore.clear(in: defaults)
         XCTAssertTrue(KeptSizeStore(defaults: defaults).sizes().isEmpty)
         XCTAssertTrue(store.sizes().isEmpty)
     }
@@ -136,13 +136,14 @@ final class KeptSizeStoreTests: XCTestCase {
     /// it at the size it keeps, with no window number or session needed.
     func testPlannerUsesTheSavedSizeAfterARestart() {
         let area = CGRect(x: 0, y: 33, width: 1512, height: 897)
-        let zones = AppZones(setup: .standard)
+        let zones = AppZones(setup: .plain)
         let app = PlanApp(info: AppInfo(bundleIdentifier: whatsApp, category: "public.app-category.social-networking",
                                         isBrowser: false),
                           zones: zones, screen: area.size)
         let frame = CGRect(x: 608, y: 321, width: 800, height: 600)
-        // Small on this laptop is 756 wide; WhatsApp's least width is 800.
-        XCTAssertEqual(app.size.width, 800, accuracy: 1)
+        // Small on this laptop is 756 wide. WhatsApp has no least width of its own now: it keeps
+        // 800 × 600, and the planner learns that (`KeptSizeStore`).
+        XCTAssertEqual(app.size.width, 756, accuracy: 1)
         let kept = CGSize(width: 800, height: app.size.height + 40)
 
         func targetHeight(_ store: KeptSizeStore) -> CGFloat? {

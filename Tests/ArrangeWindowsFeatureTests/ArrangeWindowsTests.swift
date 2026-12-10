@@ -152,10 +152,9 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1470, height: 923)).width, onScreen.width)
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1920, height: 1001)).width, onScreen.width)
         XCTAssertEqual(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 3840, height: 2060)), onScreen)
-        // Reeder is Small, like every app with no size of its own (the owner's request): its
-        // sidebar, which needs 1200, shows only at a larger size.
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1050)
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 735)
+        // Reeder is Medium, like every app with no chosen size (the owner's request).
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1280)
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 882)
     }
 
     func testEveryWindowKeepsACornerOutsideTheOthersOfItsRegion() {
@@ -221,8 +220,7 @@ final class WindowLayoutTests: XCTestCase {
                     // on every screen, also when each is as large as the main window; in a second
                     // round a window can hide one of the first.
                     // (Not on a screen on its side, which has no room beside the main window.)
-                    // (Nor with a main window as tall as the room: T3 Code's least width makes
-                    // it that tall on a 1280 × 775 screen.)
+                    // (Nor with a main window as tall as the room.)
                     guard index > 0, count <= 6, screen.width > screen.height, hull.height < inner.height else { continue }
                     let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
                     let shows = handles(of: frame).contains { point in !others.contains { $0.contains(point) } }
@@ -255,9 +253,6 @@ final class WindowLayoutTests: XCTestCase {
                 XCTAssertGreaterThan(stack[0].frame.width, hull.width * 0.75, "\(hulls) \(count)")
             }
         }
-        XCTAssertTrue(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.butterpaper.desktop.beta", category: nil, isBrowser: false)))
-        XCTAssertTrue(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.microsoft.Excel", category: "public.app-category.productivity", isBrowser: false)))
-        XCTAssertFalse(AppProfiles.isHull(AppInfo(bundleIdentifier: "com.apple.finder", category: nil, isBrowser: false)))
     }
 
     func testTwoMiddlesSitSideBySide() {
@@ -397,15 +392,20 @@ final class AppProfilesTests: XCTestCase {
     }
 
     private func zone(_ app: AppInfo) -> String {
-        AppZones.zone(for: app, in: .standard)
+        AppZones.zone(for: app, in: .plain)
     }
 
-    func testKnownApps() {
-        XCTAssertEqual(zone(app("com.ardia.browser")), "topLeft")
-        XCTAssertEqual(zone(app("io.raindrop.macapp")), "topRight")
+    func testNoAppHasAKindOfItsOwn() {
+        // Only a list, the app's category and whether it opens web pages count (the owner's
+        // request of 9 December 2026: "Remove all special cases").
+        XCTAssertEqual(zone(app("com.ardia.browser")), "middle")
+        XCTAssertEqual(zone(app("com.ardia.browser", browser: true)), "topLeft")
+        XCTAssertEqual(zone(app("io.raindrop.macapp")), "middle")
         XCTAssertEqual(zone(app("com.t3tools.t3code", category: "public.app-category.developer-tools")), "middle")
         XCTAssertEqual(zone(app("com.apple.finder")), "middle")
+        XCTAssertEqual(zone(app("com.microsoft.teams2")), "middle")
         XCTAssertEqual(zone(app("com.apple.mail", category: "public.app-category.productivity")), "bottomLeft")
+        XCTAssertEqual(AppZones.kind(for: app("com.butterpaper.desktop")), .other)
     }
 
     func testAppsSortThemselvesByTheirCategory() {
@@ -426,8 +426,6 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertEqual(zone(app("com.apple.mail.beta")), "bottomLeft")
         // A longer identifier that only starts the same is another app.
         XCTAssertEqual(zone(app("com.apple.mailextra")), "middle")
-        XCTAssertEqual(AppProfiles.shape(for: app("com.apple.mail.beta")), .threePanes)
-        XCTAssertNil(AppProfiles.shape(for: app("com.apple.mailextra")))
     }
 
     func testSizesFollowACurve() {
@@ -455,9 +453,6 @@ final class AppProfilesTests: XCTestCase {
         let large = AppProfiles.size(for: browser, in: .topLeft)
         XCTAssertLessThan(laptop.width, hd.width)
         XCTAssertLessThan(hd.width, large.width)
-        // Main panes show on a laptop: T3 Code's sidebar and chat, Mail's mailboxes.
-        XCTAssertGreaterThanOrEqual(AppProfiles.size(for: app("com.t3tools.t3code"), in: .middle, screen: AppProfiles.compactArea).width, 1050)
-        XCTAssertGreaterThanOrEqual(AppProfiles.size(for: app("com.apple.mail"), in: .bottomLeft, screen: AppProfiles.compactArea).width, 914)
     }
 
     func testSizesKeepTheirShapes() {
@@ -472,19 +467,19 @@ final class AppProfilesTests: XCTestCase {
         }
     }
 
-    func testAnAppWithNoChosenSizeIsSmall() {
-        XCTAssertEqual(AppProfiles.shape(for: app("com.microsoft.teams2")), .threePanes)
-        // Only the sizes that the owner asked for are an app's own; every other app, with a
-        // shape or not, takes the size for other apps.
-        for id in ["com.microsoft.teams2", "com.t3tools.t3code", "app.reeder", "com.apple.Notes", "com.example.plain"] {
-            XCTAssertNil(AppProfiles.usualSize(for: app(id)), id)
+    func testAnAppWithNoChosenSizeIsMedium() {
+        // No app has a size, a least width or an orientation of its own: every app with no
+        // chosen size takes the size for other apps (Medium), Ardia and Mail too.
+        let small = CGSize(width: 1280, height: 872)
+        for info in [app("com.microsoft.teams2"), app("com.t3tools.t3code"), app("app.reeder"), app("com.apple.Notes"),
+                     app("com.example.plain"), app("com.apple.mail"), app("com.apple.finder"), app("com.apple.reminders"),
+                     app("com.ardia.browser", browser: true), app("com.google.Chrome", browser: true),
+                     app("com.apple.MobileSMS", category: "public.app-category.social-networking")] {
+            XCTAssertEqual(AppProfiles.size(for: info, in: .bottomRight), small, info.bundleIdentifier ?? "")
+            XCTAssertEqual(AppProfiles.size(for: info, in: .bottomRight, screen: AppProfiles.compactArea),
+                           AppProfiles.size(for: app("com.example.plain"), in: .bottomRight, screen: AppProfiles.compactArea),
+                           info.bundleIdentifier ?? "")
         }
-        XCTAssertNil(AppProfiles.usualSize(for: app("com.apple.MobileSMS", category: "public.app-category.social-networking")))
-        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.mail")), .medium)
-        XCTAssertEqual(AppProfiles.usualSize(for: app("com.google.Chrome", browser: true)), .large)
-        XCTAssertNil(AppProfiles.usualSize(for: app("com.apple.reminders")))
-        XCTAssertTrue(AppProfiles.usualFlipped(for: app("com.apple.reminders")))
-        XCTAssertEqual(AppProfiles.size(for: app("com.microsoft.teams2"), in: .bottomRight), CGSize(width: 1050, height: 763))
     }
 
     func testT3CodeIsTheRightHull() {
@@ -494,31 +489,20 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertNil(PlanApp(info: app("com.butterpaper.desktop"), zones: zones, screen: AppProfiles.referenceArea).mainRank)
     }
 
-    func testFinderIsWideEnoughForItsToolbar() {
-        let finder = app("com.apple.finder")
-        XCTAssertEqual(AppProfiles.leastSize(for: finder), CGSize(width: 900, height: 600))
-        XCTAssertGreaterThanOrEqual(AppProfiles.size(for: finder, in: .bottomLeft, screen: AppProfiles.compactArea).width, 900)
-        XCTAssertNil(AppProfiles.leastSize(for: app("com.apple.mail")))
-    }
-
-    func testFinderIsSmall() {
-        XCTAssertEqual(AppProfiles.usualSize(for: app("com.apple.finder")), .small)
-    }
-
     func testShapesFollowTheSlidingScale() {
         func ratio(_ id: String, _ category: String? = nil, _ region: LegacyRegion, screen: CGSize = AppProfiles.referenceArea) -> CGFloat {
             let size = AppProfiles.size(for: app(id, category: category), in: region, screen: screen)
             return (size.width / size.height * 100).rounded() / 100
         }
-        XCTAssertEqual(ratio("net.whatsapp.WhatsApp", "public.app-category.social-networking", .bottomRight), 1.38)
+        // Every app is Medium, so every app has Medium's shape.
+        XCTAssertEqual(ratio("net.whatsapp.WhatsApp", "public.app-category.social-networking", .bottomRight), 1.47)
         XCTAssertEqual(ratio("com.apple.mail", nil, .bottomLeft), 1.47)
-        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft), 1.38)
-        // A large work app is Small too (it had its own 3:2 rule, then Medium, before).
-        XCTAssertEqual(ratio("com.t3tools.t3code", "public.app-category.developer-tools", .middle), 1.38)
-        // A tall list keeps its tall shape.
-        XCTAssertLessThan(ratio("com.apple.reminders", nil, .bottomLeft), 1)
+        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft), 1.47)
+        XCTAssertEqual(ratio("com.t3tools.t3code", "public.app-category.developer-tools", .middle), 1.47)
+        // A tall list is not tall by itself now.
+        XCTAssertEqual(ratio("com.apple.reminders", nil, .bottomLeft), 1.47)
         // On a laptop a size keeps its shape.
-        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft, screen: AppProfiles.compactArea), 1.38)
+        XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft, screen: AppProfiles.compactArea), 1.47)
         XCTAssertEqual(WindowLayout.aspectRatio(forWidth: 500, screenWidth: 2560), 1)
         // A paper's shape between 4:3 and 3:2.
         XCTAssertEqual(WindowLayout.aspectRatio(forWidth: 1000, screenWidth: 2560), 2.0.squareRoot())
@@ -550,16 +534,9 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertNil(zones.rank(for: app("com.apple.mobilephone")))
     }
 
-    func testShapes() {
-        XCTAssertEqual(AppProfiles.shape(for: app("com.apple.reminders")), .tallList)
-        XCTAssertEqual(AppProfiles.shape(for: app("com.apple.mail")), .threePanes)
-        XCTAssertEqual(AppProfiles.shape(for: app("net.whatsapp.WhatsApp", category: "public.app-category.social-networking")),
-                       .chat)
-        XCTAssertEqual(AppProfiles.shape(for: app("com.apple.Music", category: "public.app-category.music")), .player)
-        XCTAssertEqual(AppProfiles.shape(for: app("com.google.Chrome", browser: true)), .browser)
-        XCTAssertNil(AppProfiles.shape(for: app("com.example.unknown")))
-        // An app with no shape takes the size for other apps, Small in every zone.
+    func testAnAppWithNoChosenSizeTakesTheSizeForOtherApps() {
+        // An app with no chosen size takes the size for other apps, Medium in every zone.
         XCTAssertEqual(AppProfiles.size(for: app("com.example.unknown"), in: .bottomRight),
-                       CGSize(width: 1050, height: 763))
+                       CGSize(width: 1280, height: 872))
     }
 }

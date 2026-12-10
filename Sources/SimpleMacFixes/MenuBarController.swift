@@ -1,6 +1,40 @@
 import AppKit
 import ArrangeWindowsFeature
 import Combine
+import IOKit.pwr_mgt
+
+/// Keeps the Mac and its display awake while on, as `caffeinate -dims` does: no display sleep,
+/// no idle sleep, no disk sleep and no system sleep on power. It uses the same power assertions
+/// as that tool, held by this app, so macOS lets them go when the app quits. It is not saved, so
+/// each launch starts with it off.
+@MainActor
+final class Caffeinate {
+    private static let types = [
+        kIOPMAssertionTypePreventUserIdleDisplaySleep,
+        kIOPMAssertionTypePreventUserIdleSystemSleep,
+        kIOPMAssertPreventDiskIdle,
+        kIOPMAssertionTypePreventSystemSleep,
+    ]
+    private var assertions: [IOPMAssertionID] = []
+
+    var isOn: Bool { !assertions.isEmpty }
+
+    func toggle() { isOn ? stop() : start() }
+
+    private func start() {
+        for type in Self.types {
+            var id = IOPMAssertionID(0)
+            let result = IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                     "\(AppIdentity.name): Caffeinate" as CFString, &id)
+            if result == kIOReturnSuccess { assertions.append(id) }
+        }
+    }
+
+    private func stop() {
+        assertions.forEach { IOPMAssertionRelease($0) }
+        assertions.removeAll()
+    }
+}
 
 /// Whether the menu bar icon is shown. With it hidden, opening the app again shows Settings.
 @MainActor
@@ -19,7 +53,7 @@ final class MenuBarIconSetting: ObservableObject {
     }
 }
 
-/// The menu holds Arrange Windows, Maximize All Windows, Settings and Quit, then the open apps;
+/// The menu holds Arrange Windows, Maximize All Windows, Caffeinate, Settings and Quit, then the open apps;
 /// every other setting is in the Settings window. Each open app has a submenu with its size and
 /// its zone (the owner's request of 2 December 2026: a size for an app with no visit to the zone
 /// editor), made each time the menu opens. The apps are the 8 used most recently, the app in use at the top, under the buttons (the owner's
@@ -43,6 +77,7 @@ final class MenuBarController: NSObject {
     /// The most open apps that the menu lists (the owner's request of 9 December 2026: the list of
     /// every open app was too long).
     private static let mostOpenApps = 8
+    private let caffeinate = Caffeinate()
 
     init(icon: MenuBarIconSetting, features: FeatureController, openSettings: @escaping () -> Void, arrangeWindows: @escaping () -> Void,
          maximizeAllWindows: @escaping () -> Void) {
@@ -64,6 +99,8 @@ final class MenuBarController: NSObject {
         arrangeItem.keyEquivalentModifierMask = [.control, .option, .shift, .command]
         menu.addItem(arrangeItem)
         menu.addItem(action("Maximize All Windows", #selector(maximizeAll), key: ""))
+        menu.addItem(.separator())
+        menu.addItem(action("Caffeinate", #selector(toggleCaffeinate), key: ""))
         menu.addItem(.separator())
         menu.addItem(action("Settings…", #selector(showSettings), key: ","))
         menu.addItem(action("Quit \(AppIdentity.name)", #selector(quit), key: "q"))
@@ -280,6 +317,10 @@ final class MenuBarController: NSObject {
 
     @objc private func arrange() { arrangeWindows() }
     @objc private func maximizeAll() { maximizeAllWindows() }
+    @objc private func toggleCaffeinate(_ item: NSMenuItem) {
+        caffeinate.toggle()
+        item.state = caffeinate.isOn ? .on : .off
+    }
     @objc private func showSettings() { openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

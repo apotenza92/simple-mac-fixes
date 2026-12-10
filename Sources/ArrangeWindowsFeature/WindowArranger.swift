@@ -78,8 +78,10 @@ public final class WindowArranger: @unchecked Sendable {
         let zones = AppZones(setup: setup)
         let screens = Self.screens(zones: zones, main: main)
         let electron = Self.electronApps()
-        // A new arrange starts a new record of the windows that it placed (`followDock`).
-        Self.arranged.withLock { $0 = [:] }
+        // A new arrange starts a new record of the windows that it placed (`followDock`). The
+        // last record gives the size asked for each window that nobody moved since, so
+        // arranging again moves nothing.
+        let last = Self.arranged.withLock { record in defer { record = [:] }; return record }
         // Opened from a link, this app can be in front for a moment: the app in use is then the
         // last other app in front. Asked from Settings, Settings is the window in use.
         let front = fromThisApp ? NSRunningApplication.current
@@ -107,7 +109,7 @@ public final class WindowArranger: @unchecked Sendable {
                              screenBounds: screen.bounds,
                              electron: electron, run: run,
                              focus: Focus(app: front, window: focused, ownWindow: ownWindow),
-                             startedAt: startedAt)
+                             startedAt: startedAt, last: last)
             }
         }
     }
@@ -136,11 +138,13 @@ public final class WindowArranger: @unchecked Sendable {
         }
     }
 
-    /// A window that an arrange placed: its app, the frame it ended at, and whether the person
-    /// moved or resized it since.
+    /// A window that an arrange placed: its app, the frame it ended at, the size asked for it, and
+    /// whether the person moved or resized it since.
     private struct Placed {
         let pid: pid_t
         let frame: CGRect
+        /// The size asked for the window (`Asked.size`). An app can keep another size.
+        let asked: CGSize
         var touched = false
     }
 
@@ -233,11 +237,12 @@ public final class WindowArranger: @unchecked Sendable {
     private static func arrange(apps: [RunningApp], setup: ArrangeSetup, area: CGRect, gap: CGFloat,
                                 screenBounds: CGRect,
                                 electron: Set<pid_t>, run: Int, focus: Focus, again: Bool = true,
-                                startedAt: Date = Date(), follow: [CGWindowID: Placed]? = nil) {
+                                startedAt: Date = Date(), follow: [CGWindowID: Placed]? = nil,
+                                last: [CGWindowID: Placed] = [:]) {
         let timing = Timing(start: startedAt)
         timing.mark("prepare")
         let depths = Self.depths()
-        // Speed first, at the user's request: windows move at once to their app's size, or to
+        // Speed first, at the user's request: windows move at once to their size, or to
         // the size its app kept for that request before (`KeptSizeStore`, saved: WhatsApp keeps
         // 800 × 600, Reeder a height its content needs). Sizes are learnt after the move
         // (`followUp`). Read once here, not for each window.
@@ -252,26 +257,37 @@ public final class WindowArranger: @unchecked Sendable {
                 // Following the Dock: only the windows that the last arrange placed.
                 if let follow, follow[window.number] == nil { continue }
                 found.append(window)
+                // A window keeps its own size, at most X Large (`AppProfiles.ownSize`), unless the
+                // person chose a size for its app (`PlanApp.sized`). A window that the last
+                // arrange placed and nobody moved since asks for the same size as then, so
+                // arranging again moves nothing, also when the plan made it smaller or its app
+                // kept another size. A followed window asks for the size of the arrange.
+                let placed = follow?[window.number] ?? last[window.number].flatMap { close($0.frame, window.frame) ? $0 : nil }
+                let facts = placed.map { app.facts.sized($0.asked) }
+                    ?? app.facts.sized(AppProfiles.ownSize(window.frame.size, screen: area.size))
+                let own = facts.size
                 // A followed window goes to the nearest place from where the arrange put it, so
                 // a window that the person moved keeps the place that it had.
                 entries.append(PlanEntry(id: found.count - 1, frame: follow?[window.number]?.frame ?? window.frame,
                                          depth: window.depth,
-                                         keptSize: KeptSizeStore.kept(asked: app.facts.size,
-                                                                      learnt: KeptSizeStore.key(app: app.bundle, asked: app.facts.size).flatMap { known[$0] },
+                                         keptSize: KeptSizeStore.kept(asked: own,
+                                                                      learnt: KeptSizeStore.key(app: app.bundle, asked: own).flatMap { known[$0] },
                                                                       fixed: app.bundle.flatMap { fixed[$0] },
                                                                       least: app.bundle.flatMap { least[$0] }),
-                                         app: app.facts))
-                requested[ObjectIdentifier(window.element)] = Asked(window: window, size: app.facts.size, bundle: app.bundle)
+                                         app: facts))
+                requested[ObjectIdentifier(window.element)] = Asked(window: window, size: own, bundle: app.bundle)
             }
         }
         timing.mark("read windows")
         // The zone of the window in use comes in front of the other zones.
         let front = focus.window.flatMap { window in found.firstIndex { CFEqual($0.element, window) } }
-        let plan = ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front)
+        let plan = ArrangePlanner.centringALoneWindow(
+            ArrangePlanner.plan(entries: entries, area: area, gap: gap, setup: setup, front: front), area: area, gap: gap)
         timing.mark("layout")
         var plans = plan.targets.map { target in
             (element: found[target.id].element, pid: found[target.id].pid, frame: target.frame,
-             number: found[target.id].number)
+             number: found[target.id].number,
+             asked: requested[ObjectIdentifier(found[target.id].element)]?.size ?? target.frame.size)
         }
         if let follow {
             // A window moved or resized since the arrange is the person's again: it stays where
@@ -291,7 +307,7 @@ public final class WindowArranger: @unchecked Sendable {
         }
         timing.mark("place")
         // Recorded at once with the frames asked, then with the frames that the windows end at.
-        record(plans.map { ($0.number, Placed(pid: $0.pid, frame: $0.frame)) })
+        record(plans.map { ($0.number, Placed(pid: $0.pid, frame: $0.frame, asked: $0.asked)) })
         if follow != nil {
             // Nothing is raised, and the app in use stays in use.
             followUp(plans, requested: requested, area: area, run: run, again: again,
@@ -315,7 +331,7 @@ public final class WindowArranger: @unchecked Sendable {
         timing.save()
         followUp(plans, requested: requested, area: area, run: run, again: again,
                  redo: { arrange(apps: apps, setup: setup, area: area, gap: gap, screenBounds: screenBounds, electron: electron,
-                                 run: run, focus: focus, again: false, follow: nil) })
+                                 run: run, focus: focus, again: false, follow: nil, last: arranged.withLock { $0 }) })
     }
 
     private static let generation = Generation()
@@ -327,7 +343,7 @@ public final class WindowArranger: @unchecked Sendable {
     /// animate, Finder putting a window back) are placed again every 0.3 s; a window that stopped
     /// at another size than asked has that size saved for its app (`KeptSizeStore`), and the
     /// arrange runs once more with it. A newer arrange stops this at once.
-    private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect, number: CGWindowID)],
+    private static func followUp(_ plans: [(element: AXUIElement, pid: pid_t, frame: CGRect, number: CGWindowID, asked: CGSize)],
                                  requested: [ObjectIdentifier: Asked],
                                  area: CGRect, run: Int, again: Bool, redo: () -> Void) {
         var waiting = plans
@@ -397,7 +413,7 @@ public final class WindowArranger: @unchecked Sendable {
             // The frames that the windows ended at, so a window that kept another size than
             // asked still counts as not moved (`followDock`).
             record(plans.compactMap { plan in
-                frame(of: plan.element).map { (plan.number, Placed(pid: plan.pid, frame: $0)) }
+                frame(of: plan.element).map { (plan.number, Placed(pid: plan.pid, frame: $0, asked: plan.asked)) }
             })
         }
         if learnt, again, generation.isCurrent(run) { redo() }

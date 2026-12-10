@@ -78,8 +78,9 @@ extension WindowLayout {
     /// Oar overlap: how much of a window on a corner of the boat the boat hides: 50%, so 71% of
     /// it lies over the boat each way (the look of the 70% each way that the owner chose on
     /// 2 December 2026, from a drawing on a screenshot; it hid 49%). 90%, 85% and 75% each way were
-    /// tried the same day; 50% each way before, from the frames of Siracusa's video.
-    public static let overlap: CGFloat = 0.5
+    /// tried the same day; 50% each way before, from the frames of Siracusa's video. 80% since
+    /// 10 December 2026: the owner's own value became the default for a new install.
+    public static let overlap: CGFloat = 0.8
     /// Diagonal overlap: how much of each window of a Diagonal zone the next one hides. Its own
     /// value, not the boats' (the owner's choice: 95% each way, so 5% of each window shows past
     /// the next one across and down; now 90% of the area, the same look).

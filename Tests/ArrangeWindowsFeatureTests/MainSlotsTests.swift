@@ -22,7 +22,7 @@ final class MainSlotsTests: XCTestCase {
 
     func testTheDefaultIsOneMainSlotAlsoOnAnUltrawide() {
         XCTAssertEqual(MainAndAround().mainSlots, 1)
-        let result = plan(twoHulls, area: S.ultrawide, setup: .standard)
+        let result = plan(twoHulls, area: S.ultrawide, setup: .plain)
         let stack = mains(result)
         XCTAssertEqual(stack.count, 2)
         // One stack in the middle: one boat step apart, down and to the right.
@@ -34,7 +34,7 @@ final class MainSlotsTests: XCTestCase {
     }
 
     func testTwoMainSlotsGiveTwoMiddlesOnAnOrdinaryScreen() {
-        let result = plan(twoHulls, area: S.large, setup: S.mainSlots(2))
+        let result = plan(twoHulls, area: S.large, setup: S.mainSlots(2, in: .plain))
         let stack = mains(result)
         XCTAssertEqual(stack.count, 2)
         // Main 1 (T3 Code) in the right middle, Main 2 in the left one.
@@ -53,7 +53,7 @@ final class MainSlotsTests: XCTestCase {
     func testThreeMainSlotsPutMain1InTheCentreThenRightThenLeft() {
         let apps = [S.t3, S.word, S.excel, S.finder, S.claude, S.unknown, S.other, S.unknown, S.other]
         for area in [S.large, S.ultrawide] {
-            let result = plan(apps, area: area, setup: S.mainSlots(3))
+            let result = plan(apps, area: area, setup: S.mainSlots(3, in: .plain))
             let stack = mains(result)
             XCTAssertEqual(stack.count, 3)
             let third = area.width / 3
@@ -77,7 +77,7 @@ final class MainSlotsTests: XCTestCase {
 
     func testMoreHullsThanSlotsStackInTheLastMiddle() {
         let apps = [S.t3, S.word, S.excel, S.butter, S.finder]
-        let stack = mains(plan(apps, area: S.large, setup: S.mainSlots(3)))
+        let stack = mains(plan(apps, area: S.large, setup: S.mainSlots(3, in: .plain)))
         XCTAssertEqual(stack.count, 4)
         // Main 3 and Main 4 share the left middle, one diagonal step apart.
         XCTAssertTrue(stack[2].frame.intersects(stack[3].frame))
@@ -87,18 +87,18 @@ final class MainSlotsTests: XCTestCase {
 
     func testFewerHullsThanSlotsUseFewerMiddles() {
         // One main app and three slots: the main app on the left and the others round a second middle.
-        let result = plan([S.t3, S.finder, S.claude, S.unknown], area: S.large, setup: S.mainSlots(3))
+        let result = plan([S.t3, S.finder, S.claude, S.unknown], area: S.large, setup: S.mainSlots(3, in: .plain))
         let t3 = result.targets.first { $0.id == 0 }!
         XCTAssertLessThan(t3.frame.midX, S.large.midX)
         XCTAssertEqual(mains(result).count, 2, "T3 Code, and the window in front of the other middle")
         // One main app alone: one middle, in the centre.
-        let alone = plan([S.t3], area: S.large, setup: S.mainSlots(3)).targets[0]
+        let alone = plan([S.t3], area: S.large, setup: S.mainSlots(3, in: .plain)).targets[0]
         XCTAssertEqual(alone.frame.midX, S.large.midX, accuracy: 2)
     }
 
     func testMainSlotsAlsoSplitAHalfRoom() {
         for room in [ZoneRoom.leftHalf, .rightHalf, .topHalf, .bottomHalf] {
-            var setup = S.mainSlots(2)
+            var setup = S.mainSlots(2, in: .plain)
             let middle = setup.zones.firstIndex { $0.id == "middle" }!
             setup.zones[middle].room = room
             let result = plan(twoHulls, area: S.ultrawide, setup: setup)
@@ -109,7 +109,7 @@ final class MainSlotsTests: XCTestCase {
             let stack = mains(result)
             XCTAssertNotEqual(stack[0].frame.minX, stack[1].frame.minX, "\(room): two middles")
             // With one slot the same room has one stack.
-            setup = ArrangeSetup.standard
+            setup = ArrangeSetup.plain
             setup.zones[middle].room = room
             let one = mains(plan(twoHulls, area: S.ultrawide, setup: setup))
             XCTAssertTrue(one[0].frame.intersects(one[1].frame), "\(room): one middle")
@@ -129,7 +129,7 @@ final class MainSlotsTests: XCTestCase {
 
     func testMainSlotsStayInTheirRange() {
         for (value, expected) in [(0, 1), (-4, 1), (2, 2), (3, 3), (9, 3)] {
-            var setup = ArrangeSetup.standard
+            var setup = ArrangeSetup.plain
             let middle = setup.zones.firstIndex { $0.id == "middle" }!
             setup.zones[middle].layout = .mainAndAround(MainAndAround(mainSlots: value))
             guard case .mainAndAround(let values) = setup.normalized().zones[middle].layout else {
@@ -137,7 +137,7 @@ final class MainSlotsTests: XCTestCase {
             }
             XCTAssertEqual(values.mainSlots, expected, "\(value)")
         }
-        var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
+        var model = ZoneEditorModel(setup: .plain, selectedID: "middle")
         model.setMainSlots(2, for: "middle")
         guard case .mainAndAround(let values) = model.setup.zone(id: "middle")?.layout else { return XCTFail() }
         XCTAssertEqual(values.mainSlots, 2)

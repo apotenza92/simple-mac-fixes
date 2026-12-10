@@ -287,8 +287,9 @@ extension ZoneWindowSize {
     /// had its own before (Middle Extra large, Top left Large, Top right Small, Bottom right Extra
     /// small), so the size menu of most apps in the Middle zone showed Extra large. The Zones
     /// window does not show this value, so a saved zone gets it too (`ArrangeSetup.normalized`).
-    /// Small since 2 December 2026 (the owner's choice; Medium for a short time before).
-    public static let usual: ZoneWindowSize = .small
+    /// Small from 2 December 2026 (the owner's choice; Medium for a short time before). Medium
+    /// again since 10 December 2026: the owner's own setup became the default for a new install.
+    public static let usual: ZoneWindowSize = .medium
 }
 
 /// Whether an app's windows are main windows or go round them (Main and around only).
@@ -300,13 +301,12 @@ public enum AppRole: String, Codable, CaseIterable, Sendable {
 public struct ZoneApp: Codable, Equatable, Sendable {
     /// Matches beta and development builds too (`com.example.app.beta` for `com.example.app`).
     public var bundleIdentifier: String
-    /// Nil: automatic (main when its shape is `.document`).
+    /// Nil: around. An app is main only when it is listed as main.
     public var role: AppRole?
-    /// Nil: the app's own size (`AppProfiles.shape`). Else a template (`ZoneWindowSize.rule`): a
+    /// Nil: the window's own size (`AppProfiles.ownSize`). Else a template (`ZoneWindowSize.rule`): a
     /// share of each screen, so one choice scales on every screen.
     public var size: ZoneWindowSize?
-    /// The width and the height of the size swapped, for a tall window. Nil: the app's own
-    /// (`AppProfiles.usualFlipped`: on for a tall list, such as Reminders).
+    /// The width and the height of the size swapped, for a tall window. Nil: not swapped.
     public var flipped: Bool?
 
     public init(bundleIdentifier: String, role: AppRole? = nil, size: ZoneWindowSize? = nil, flipped: Bool? = nil) {
@@ -501,30 +501,43 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     public var sizeForOtherApps: ZoneWindowSize { otherAppsSize ?? .usual }
 
     /// A zone at each of the 9 places (the owner's request: zones are made only at a place, so
-    /// every place has one). The corners and the middle are the five regions the app always had,
-    /// with the same ids, places, kinds and sizes; the four edges take no apps until the person
-    /// moves one there, so they change nothing that the five regions did.
+    /// every place has one). The corners and the middle take the kinds that the five old regions
+    /// took; the four edges take no apps until the person moves one there. The lists, sizes, roles
+    /// and first places are the owner's own setup of 10 December 2026 (the owner's request: "the
+    /// settings i have now at each zone should be the app default on a new install"). On a new
+    /// install the lists keep only the apps that are in the Dock (`withDockApps`), so an app that
+    /// is not on the Mac changes nothing.
     public static let standard = ArrangeSetup(zones: [
         Zone(id: "topLeft", name: "Top left", anchor: .topLeft, layout: .cornerSteps,
-             takes: [.browsers], otherAppsSize: .usual),
+             takes: [.browsers], otherAppsSize: .usual,
+             apps: [ZoneApp(bundleIdentifier: "com.ardia.browser", size: .large)], firstPlace: .top),
         Zone(id: "topRight", name: "Top right", anchor: .topRight, layout: .cornerSteps,
-             takes: [.reading], otherAppsSize: .usual),
+             takes: [.reading], otherAppsSize: .usual,
+             apps: [ZoneApp(bundleIdentifier: "com.microsoft.teams2", size: .small)], firstPlace: .top),
         Zone(id: "bottomLeft", name: "Bottom left", anchor: .bottomLeft, layout: .cornerSteps,
              takes: [.planning], otherAppsSize: .usual,
-             apps: ["com.apple.mail", "com.apple.iCal", "com.apple.Notes", "com.apple.reminders"]
-                 .map { ZoneApp(bundleIdentifier: $0) }),
+             apps: [ZoneApp(bundleIdentifier: "com.apple.mail", size: .medium),
+                    ZoneApp(bundleIdentifier: "com.apple.iCal", size: .small),
+                    ZoneApp(bundleIdentifier: "com.apple.Notes"),
+                    ZoneApp(bundleIdentifier: "com.apple.reminders", size: .extraSmall)],
+             firstPlace: .top),
         Zone(id: "bottomRight", name: "Bottom right", anchor: .bottomRight, layout: .cornerSteps,
              takes: [.chat], otherAppsSize: .usual,
              apps: ["com.apple.MobileSMS", "com.facebook.archon", "com.facebook.messenger.desktop",
                     "net.whatsapp.WhatsApp", "org.whispersystems.signal-desktop"]
-                 .map { ZoneApp(bundleIdentifier: $0) }),
-        Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual),
-        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual),
-        Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual),
-        Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual),
+                 .map { ZoneApp(bundleIdentifier: $0, size: .extraSmall) },
+             firstPlace: .top),
+        Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
+        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
+        Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
+        Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
         Zone(id: "middle", name: "Middle", anchor: .middle, layout: .mainAndAround(MainAndAround()),
              takes: [.work, .other], otherAppsSize: .usual,
-             apps: [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main)]),
+             apps: [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main, size: .medium),
+                    ZoneApp(bundleIdentifier: "ai.openclaw.mac", size: .small, flipped: true),
+                    ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main, size: .large),
+                    ZoneApp(bundleIdentifier: "com.microsoft.Outlook", role: .main, size: .large),
+                    ZoneApp(bundleIdentifier: "com.apple.Music", size: .medium)]),
     ])
 
     public func zone(id: Zone.ID) -> Zone? {

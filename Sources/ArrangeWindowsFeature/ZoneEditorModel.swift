@@ -188,15 +188,13 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     /// The size that the size menu of an app's row shows: never "the app's own", always a real
-    /// size. In order: the size the person chose for the app in this zone; else the size nearest
-    /// to the app's shape (`ZoneWindowSize.init(nearest:)`: chat Extra small, three panes and
-    /// player Medium, document Large, browser Extra large, tall list Small); else, for an app with
-    /// no shape, the zone's size for other apps, which is the size that the app gets.
+    /// size. The size the person chose for the app in this zone; else the zone's size for other
+    /// apps. No app has a size of its own (the owner's request of 9 December 2026: "Remove all
+    /// special cases").
     /// `info` is the installed app, when there is one.
     public func shownSize(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> ZoneWindowSize {
         let zone = setup.zone(id: id)
         if let size = zone?.apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) })?.size { return size }
-        if let size = AppProfiles.usualSize(for: info ?? Self.info(for: bundleIdentifier)) { return size }
         return zone?.otherAppsSize ?? .usual
     }
 
@@ -249,12 +247,12 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     /// Whether the size of an app's windows has its width and height swapped, as the switch of its
-    /// row shows it: the choice for the app in this zone, else the app's own (`usualFlipped`).
+    /// row shows it: the choice for the app in this zone, else not swapped.
     public func shownFlipped(of bundleIdentifier: String, in id: Zone.ID, info: AppInfo?) -> Bool {
         if let flipped = setup.zone(id: id)?.apps.first(where: { Self.same($0.bundleIdentifier, bundleIdentifier) })?.flipped {
             return flipped
         }
-        return AppProfiles.usualFlipped(for: info ?? Self.info(for: bundleIdentifier))
+        return false
     }
 
     /// A change of the switch that swaps width and height, for every chosen app of the zone.
@@ -269,7 +267,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
     public mutating func chooseAppFlipped(_ flipped: Bool, for bundleIdentifier: String, in id: Zone.ID,
                                           info: AppInfo?) {
         guard flipped != shownFlipped(of: bundleIdentifier, in: id, info: info) else { return }
-        let usual = AppProfiles.usualFlipped(for: info ?? Self.info(for: bundleIdentifier))
+        let usual = false
         guard listsForChange(bundleIdentifier, in: id, isUsual: flipped == usual) else { return }
         editApp(bundleIdentifier, in: id) { $0.flipped = flipped == usual ? nil : flipped }
     }
@@ -445,8 +443,8 @@ public struct ZoneEditorModel: Equatable, Sendable {
         if zones.listing(for: info ?? Self.info(for: bundleIdentifier)) == nil {
             return setup.roleForOtherApps
         }
-        guard let info else { return .around }
-        return AppProfiles.shape(for: info) == .document ? .main : .around
+        // A listed app with no role is around: an app is main only when it is listed as main.
+        return .around
     }
 
     // MARK: The two columns of a Main and around zone
