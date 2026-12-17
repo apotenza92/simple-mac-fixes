@@ -1,4 +1,5 @@
 import AppKit
+import SimpleMacFixesCore
 import ApplicationServices
 import Foundation
 
@@ -75,6 +76,9 @@ public final class GreenButtonMaximizeFeature {
         pendingRefit?.cancel()
         let refit = DispatchWorkItem { [weak self] in
             queue.async {
+                // A preview temporarily turns off auto-hide. The release notice will
+                // pick up any real changes made while the Dock was held.
+                guard !DockAutoHideHold.shared.isHeld else { return }
                 Self.refitMaximizedWindows(strategy: strategy, accessibility: accessibility)
                 DispatchQueue.main.async { self?.dockDidChange?() }
             }

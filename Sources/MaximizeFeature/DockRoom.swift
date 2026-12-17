@@ -1,4 +1,5 @@
 import AppKit
+import SimpleMacFixesCore
 import ApplicationServices
 import os
 
@@ -16,7 +17,13 @@ enum DockRoom {
 
     /// `visibleFrame` (AppKit coordinates, y up) with its Dock edge where the Dock is.
     /// `dock` is in AppKit coordinates too. Nil, or a Dock on another screen, changes nothing.
-    static func usableFrame(screenFrame: CGRect, visibleFrame: CGRect, dock: CGRect?) -> CGRect {
+    static func usableFrame(screenFrame: CGRect, visibleFrame: CGRect, dock: CGRect?,
+                            held: Bool = DockAutoHideHold.shared.isHeld) -> CGRect {
+        if held {
+            // AppKit can temporarily reserve the preview Dock's edge, even with a nil dock.
+            return CGRect(x: screenFrame.minX, y: screenFrame.minY,
+                          width: screenFrame.width, height: visibleFrame.maxY - screenFrame.minY)
+        }
         guard let dock, dock.intersects(screenFrame) else { return visibleFrame }
         var area = visibleFrame
         if dock.width >= dock.height {
@@ -39,10 +46,11 @@ enum DockRoom {
     /// The Dock's frame in AppKit coordinates, or nil when it hides itself or cannot be read.
     /// Kept for half a second, since Maximize All asks once for each window at the same time.
     static func current(primaryHeight: CGFloat) -> CGRect? {
+        guard !DockAutoHideHold.shared.isHeld else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         let ax: CGRect? = cache.withLock { cached in
             if let cached, now - cached.time < 0.5 { return cached.frame }
-            let frame = autoHides() ? nil : readDockFrame()
+            let frame = DockAutoHideHold.shared.autoHides ? nil : readDockFrame()
             cached = (now, frame)
             return frame
         }
@@ -105,12 +113,8 @@ enum DockRoom {
 
     private static let cache = OSAllocatedUnfairLock<(time: TimeInterval, frame: CGRect?)?>(initialState: nil)
 
-    private typealias GetBool = @convention(c) () -> Bool
     private static let handle = dlopen(
         "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY)
-    private static let getAutoHide = dlsym(handle, "CoreDockGetAutoHideEnabled").map { unsafeBitCast($0, to: GetBool.self) }
-
-    private static func autoHides() -> Bool { getAutoHide?() ?? false }
 
     /// The frame of the Dock's row of icons, in Accessibility coordinates (y down).
     private static func readDockFrame() -> CGRect? {

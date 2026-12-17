@@ -1,4 +1,5 @@
 import AppKit
+import SimpleMacFixesCore
 import ApplicationServices
 import SwiftUI
 
@@ -113,7 +114,7 @@ public final class DockPreviewsFeature {
     public func start() -> Bool {
         guard port == nil else { return true }
         DockHitTest.start()
-        DockAutoHideHold.recover()
+        DockAutoHideHold.shared.recover()
         let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -734,7 +735,7 @@ public final class DockPreviewsFeature {
         panel.show(beside: icon.frame, edge: DockHitTest.dockEdge, magnified: DockHitTest.dockMagnifies)
         shownChanged(icon.bundleIdentifier)
         if let pointer = CGEvent(source: nil)?.location { panel.takesMouse(isOnPanel(pointer)) }
-        DockAutoHideHold.hold()
+        DockAutoHideHold.shared.hold()
         if !sameVisit { hideDockLabel() }
         watchForMissionControl()
         let windows = model.windows
@@ -1049,7 +1050,7 @@ public final class DockPreviewsFeature {
             Self.postToDock(location)
         }
         hidingDockLabel = false
-        DockAutoHideHold.release()
+        DockAutoHideHold.shared.release()
     }
 
     private func watchForMissionControl() {

@@ -13,6 +13,7 @@ public final class WindowArranger: @unchecked Sendable {
     /// The last app other than this one that came to the front. When this app is in front as
     /// the arrange starts, the app in use is this one.
     private var lastOtherApp: NSRunningApplication?
+    @MainActor private var arrangedAreas: [CGRect] = []
     private var activationObserver: NSObjectProtocol?
 
     public init() {
@@ -77,6 +78,7 @@ public final class WindowArranger: @unchecked Sendable {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let zones = AppZones(setup: setup)
         let screens = Self.screens(zones: zones, main: main)
+        arrangedAreas = screens.map(\.area)
         let electron = Self.electronApps()
         // A new arrange starts a new record of the windows that it placed (`followDock`). The
         // last record gives the size asked for each window that nobody moved since, so
@@ -126,6 +128,11 @@ public final class WindowArranger: @unchecked Sendable {
         let record = Self.arranged.withLock { $0 }
         guard !record.isEmpty, AXIsProcessTrusted(), let main = NSScreen.screens.first else { return }
         let screens = Self.screens(zones: AppZones(setup: setup), main: main, only: Set(record.values.map(\.pid)))
+        // Releasing a preview posts another Dock change with the same usable space.
+        // Leave the current arrange and its pending fix-ups alone in that case.
+        let areas = screens.map(\.area)
+        guard areas != arrangedAreas else { return }
+        arrangedAreas = areas
         let electron = Self.electronApps()
         let run = Self.generation.next()
         queue.async {

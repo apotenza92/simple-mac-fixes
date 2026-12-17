@@ -26,11 +26,13 @@ let package = Package(
         // Ported from Macsimize.
         .target(
             name: "MaximizeFeature",
+            dependencies: ["SimpleMacFixesCore"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]
         ),
         // Ported from Dockmint: App Exposé only.
         .target(
             name: "DockExposeFeature",
+            dependencies: ["SimpleMacFixesCore"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices"),
                              .linkedFramework("ScreenCaptureKit"), .linkedFramework("SwiftUI")]
         ),
@@ -47,6 +49,7 @@ let package = Package(
         // On demand: the windows of each kind of app to one corner or the middle.
         .target(
             name: "ArrangeWindowsFeature",
+            dependencies: ["SimpleMacFixesCore"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]
         ),
         .executableTarget(

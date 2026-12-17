@@ -1,4 +1,5 @@
 import AppKit
+import SimpleMacFixesCore
 import ApplicationServices
 
 /// The room the Dock takes on a screen, read from the Dock itself at each arrange, so the person's
@@ -8,10 +9,12 @@ import ApplicationServices
 enum DockSpace {
     /// The usable part of `screen` (in Accessibility coordinates, y down), less the menu bar at
     /// `menuBarHeight` and the Dock when it shows on that screen.
-    static func usableArea(of screen: CGRect, menuBarHeight: CGFloat) -> CGRect {
+    static func usableArea(of screen: CGRect, menuBarHeight: CGFloat,
+                           autoHides: Bool = DockAutoHideHold.shared.autoHides,
+                           readDock: () -> CGRect? = dockFrame) -> CGRect {
         var area = CGRect(x: screen.minX, y: screen.minY + menuBarHeight,
                           width: screen.width, height: screen.height - menuBarHeight)
-        guard !autoHides(), let dock = dockFrame(), dock.intersects(screen) else { return area }
+        guard !autoHides, let dock = readDock(), dock.intersects(screen) else { return area }
         // The Dock is against one edge. Keep the windows clear of that edge.
         let toBottom = screen.maxY - dock.minY
         let toLeft = dock.maxX - screen.minX
@@ -26,13 +29,6 @@ enum DockSpace {
         }
         return area
     }
-
-    private typealias GetBool = @convention(c) () -> Bool
-    private static let handle = dlopen(
-        "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY)
-    private static let getAutoHide = dlsym(handle, "CoreDockGetAutoHideEnabled").map { unsafeBitCast($0, to: GetBool.self) }
-
-    static func autoHides() -> Bool { getAutoHide?() ?? false }
 
     /// The frame of the Dock's row of icons, in Accessibility coordinates.
     static func dockFrame() -> CGRect? {

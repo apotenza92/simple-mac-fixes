@@ -4,6 +4,14 @@ import XCTest
 final class DockRoomTests: XCTestCase {
     private let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
 
+    func testPreviewDoesNotReserveTheBottomOrSideOfTheScreen() {
+        let expected = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        for visible in [expected.insetBy(dx: 50, dy: 0), CGRect(x: 0, y: 72, width: 1512, height: 877)] {
+            XCTAssertEqual(DockRoom.usableFrame(screenFrame: laptop, visibleFrame: visible,
+                                                dock: nil, held: true), expected)
+        }
+    }
+
     /// Measured on the user's laptop: macOS kept 52 points for a Dock that took 75, and keeps
     /// the Dock's row less 4 points when it is right.
     func testABottomDockTallerThanMacOSKeepsTakesItsOwnRoom() {
