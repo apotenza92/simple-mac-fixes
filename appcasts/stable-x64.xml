@@ -3,24 +3,19 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.3.3</title>
-      <sparkle:version>300390000</sparkle:version>
-      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
+      <title>v0.3.4</title>
+      <sparkle:version>300490000</sparkle:version>
+      <sparkle:shortVersionString>0.3.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- New: Hyper key, on the Shortcuts tab (off until you turn it on). Caps Lock works as Control, Option and Command held together. Press it by itself for Escape. With Caps Lock held, H J K L are the arrow keys, and other letters move the cursor, select and delete text. Caps Lock with a letter opens an app or brings it forward, and the same keys hide it again. Caps Lock with V pastes text with no formatting.
-- New: press Control-Option-Shift-Command-A (⌃⌥⇧⌘A) in any app to arrange your windows.
-- New: Settings has a tab for each part of your Mac: General, Windows, Zones, Dock, Keyboard, Mouse and Shortcuts.
-- New: the Zones window is now the Zones tab. Click a zone on the map to see its apps and settings. The Apps page shows every app that has a zone of its own, in a table. The zone picture is removed.
-- New: Fit the Dock has a Smallest size setting (48 at the start). On a laptop's own screen, the Dock gets the smallest size.
-- New: a Boat + oars zone has an Overlap setting for its boats. The boats always stack in steps, and the Stack setting is replaced by First boat (at the top or at the bottom). The oars now go round the whole stack of boats.
-- New: each app can have its width and height swapped (Flip Width and Height), in the Zones tab and in the menu bar menu. This replaces the Tall size.
-- Maximized windows now stay clear of the Dock. When the Dock changes its size, its place or auto-hide, maximized windows change with it.
-- Windows that Arrange Windows placed, and that you did not move or resize since, also change with the Dock.
-- Display kinds are now Laptop screen (your laptop's own screen), Screens &lt; 21:9 and Screens ≥ 21:9.
-- In the menu bar menu, your open apps are now under Settings and Quit, with their icons.
-- Fit the Dock now keeps a Dock size that you set yourself until your displays change.
+      <description sparkle:format="plain-text">- Opening and closing window previews on an auto-hiding Dock no longer makes arranged or maximized windows snap away from the Dock.
+- Choose Caffeinate from the menu bar to keep your Mac and screen awake. Choose it again or quit the app to let them sleep.
+- Arrange Windows now centres a lone window on its screen. Windows without a chosen size keep their own size up to the X Large limit.
+- Zones now offers seven sizes from XX Small to XX Large. On the Sizes and Overlap page, you can set how much of the screen each size uses, its maximum width and how much windows overlap in each layout.
+- Boat and oars is now called Centre and around. You can see both lists side by side. Layout settings now apply across displays.
+- Choose Landscape or Portrait under Orientation to swap a window’s width and height.
+- The menu bar lists your eight most recent apps, with the one you’re using first. You can change each app’s size, orientation and zone there.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.3/Simple-Mac-Fixes-v0.3.3-macos-x64.zip" length="4734201" type="application/octet-stream" sparkle:edSignature="xeIgmHPe8QZRUHI4AQWlgeQKD8CY1WuOyKhb5i1KelWpYqDZet8Mo1tHYFDMPuOwffBA2vBukK96erdYsJosBg==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.4/Simple-Mac-Fixes-v0.3.4-macos-x64.zip" length="4850690" type="application/octet-stream" sparkle:edSignature="TXG3jNL8VdRazWt+3EWuwCNJCUVm/qBRfuhyHrZ0I+gsblvs6MldYLOaI4Sr37LHE1zxfBjBB2o0NVlHBp0SCg==" />
     </item>
   </channel>
 </rss>
