@@ -3,19 +3,19 @@
   <channel>
     <title>Simple Mac Fixes</title>
     <item>
-      <title>v0.3.4</title>
-      <sparkle:version>300490000</sparkle:version>
-      <sparkle:shortVersionString>0.3.4</sparkle:shortVersionString>
+      <title>v0.3.5</title>
+      <sparkle:version>300590000</sparkle:version>
+      <sparkle:shortVersionString>0.3.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text">- Opening and closing window previews on an auto-hiding Dock no longer makes arranged or maximized windows snap away from the Dock.
-- Choose Caffeinate from the menu bar to keep your Mac and screen awake. Choose it again or quit the app to let them sleep.
-- Arrange Windows now centres a lone window on its screen. Windows without a chosen size keep their own size up to the X Large limit.
-- Zones now offers seven sizes from XX Small to XX Large. On the Sizes and Overlap page, you can set how much of the screen each size uses, its maximum width and how much windows overlap in each layout.
-- Boat and oars is now called Centre and around. You can see both lists side by side. Layout settings now apply across displays.
-- Choose Landscape or Portrait under Orientation to swap a window’s width and height.
-- The menu bar lists your eight most recent apps, with the one you’re using first. You can change each app’s size, orientation and zone there.
+      <description sparkle:format="plain-text">- Removed: the Hyper key, with its shortcuts for opening apps and for moving and deleting text, and the Control-Option-Command shortcuts for spaces. The Shortcuts tab is gone. Your Mac's own shortcuts for moving between spaces still work, with or without the slide.
+- Magnification on the Dock tab is now your Mac's own Dock setting. A change in the app, in System Settings or from the Dock itself shows everywhere, with the exact value. The app no longer changes it by itself. If you never picked a value in the app, your own setting comes back.
+- Arrange Windows now gives every app without a size of its own the size you chose for other apps. Before, those windows kept the size they had, so some stayed very large.
+- Portrait windows are now about as large as the same size in Landscape. They were much smaller on many screens.
+- Zones now has five sizes, from X Small to X Large, and each is larger than before. XX Small and XX Large are now X Small and X Large.
+- New installs start with every fix on, including Instant Dock and Instant space switching, a smallest Dock size of 32, Small for other apps and updated zones. If you already use the app, your fixes and smallest Dock size stay as they are. Zones settings you never changed take the new values.
+- The app now checks for updates when it starts, unless you chose another schedule.
 </description>
-      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.4/Simple-Mac-Fixes-v0.3.4-macos-arm64.zip" length="4752538" type="application/octet-stream" sparkle:edSignature="EmRi9bwbQwX2qVd6AjvZ6M6nQw9JZYJie3qg1zDAFqT7CbO9eubGeNxWpzx7R88X2uTv93aWcANoQGsDDqoCCw==" />
+      <enclosure url="https://github.com/apotenza92/simple-mac-fixes/releases/download/v0.3.5/Simple-Mac-Fixes-v0.3.5-macos-arm64.zip" length="4700834" type="application/octet-stream" sparkle:edSignature="7oxi9U1TCJ+WJXW/Ias3z9wZNYu6k2TzRcRfG0SckRJgfuNPK+WgaKe0Otb37oBwv2weqauYm9B8WRtoIoQzCA==" />
     </item>
   </channel>
 </rss>
