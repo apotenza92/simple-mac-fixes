@@ -27,7 +27,9 @@ final class DockAppsTests: XCTestCase {
         // A beta build in the Dock keeps the built-in listing that covers it, and is not listed twice.
         XCTAssertEqual(listed(setup, "bottomRight"), ["com.apple.MobileSMS", "com.facebook.messenger.desktop"])
         // T3 Code is not in this Dock, so it is not listed.
-        XCTAssertEqual(listed(setup, "middle"), ["com.apple.Music", "com.apple.systempreferences"])
+        // System Settings follows Other apps in the standard setup, so it is not listed.
+        XCTAssertEqual(listed(setup, "middle"), ["com.apple.Music"])
+        XCTAssertEqual(setup.followsOtherApps, ArrangeSetup.standard.followsOtherApps)
         XCTAssertEqual(setup, setup.normalized())
         // Listing an app does not change its zone.
         for info in dock {
@@ -52,7 +54,7 @@ final class DockAppsTests: XCTestCase {
         XCTAssertEqual(listed(setup, "bottomRight"), ["com.apple.MobileSMS"])
         XCTAssertEqual(seen, ["com.apple.mail", "com.apple.notes", "com.apple.mobilesms", "com.apple.safari"])
         // Notes, taken out by the person, follows Other apps (the Middle zone), not its kind.
-        XCTAssertEqual(setup.followsOtherApps, ["com.apple.Notes"])
+        XCTAssertEqual(setup.followsOtherApps, (ArrangeSetup.standard.followsOtherApps ?? []) + ["com.apple.Notes"])
         XCTAssertEqual(AppZones(setup: setup).zone(for: app("com.apple.Notes")), "middle")
         // The same Dock again changes nothing.
         XCTAssertEqual(setup.withDockApps(second, seen: seen), setup)
@@ -63,7 +65,7 @@ final class DockAppsTests: XCTestCase {
         var edited = ArrangeSetup.standard
         edited.zones[0].apps.append(ZoneApp(bundleIdentifier: "com.example.kept", size: .small))
         let setup = edited.withDockApps([app("com.apple.Safari", browser: true)], seen: nil)
-        XCTAssertEqual(listed(setup, "topLeft"), ["com.ardia.browser", "com.example.kept", "com.apple.Safari"])
+        XCTAssertEqual(listed(setup, "topLeft"), ["com.ardia.browser", "com.google.Chrome", "com.example.kept", "com.apple.Safari"])
         XCTAssertEqual(listed(setup, "bottomRight"), listed(.standard, "bottomRight"))
         // An app listed in another zone stays there.
         var moved = ArrangeSetup.standard

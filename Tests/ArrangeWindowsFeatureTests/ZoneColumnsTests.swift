@@ -514,11 +514,11 @@ final class ZoneColumnsTests: XCTestCase {
     }
 
     /// Each boat lies Boat overlap over the boat before it: the rest of its height and of its
-    /// width shows (the owner's request). The default is 90%, as Diagonal overlap.
+    /// width shows (the owner's request). The default is 85%.
     func testTheBoatOverlapSetsTheStep() {
-        XCTAssertEqual(WindowLayout.boatOverlap, 0.9)
-        XCTAssertEqual(MainAndAround().boatOverlap, 0.9, accuracy: 0.0001)
-        for overlap in [0.95, 0.9, 0.8, 0.7] {
+        XCTAssertEqual(WindowLayout.boatOverlap, 0.85)
+        XCTAssertEqual(MainAndAround().boatOverlap, 0.85, accuracy: 0.0001)
+        for overlap in [0.95, 0.9, 0.85, 0.8, 0.7] {
             let boats = frames(stackPlan(boatOverlap: overlap))
             let first = boats[0]!, second = boats[1]!, third = boats[2]!
             // Each boat hides the Overlap share of the area of the one behind it: the square root

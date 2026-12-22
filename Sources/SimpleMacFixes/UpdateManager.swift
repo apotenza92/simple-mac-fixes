@@ -8,7 +8,7 @@ import SimpleMacFixesCore
 @MainActor
 final class UpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var canCheckForUpdates = false
-    @Published private(set) var schedule: UpdateCheckSchedule = .weekly
+    @Published private(set) var schedule: UpdateCheckSchedule = .startup
     @Published private(set) var isAvailable = false
     private var observations = Set<AnyCancellable>()
     private let scheduleKey = "automaticUpdateCheckSchedule"
@@ -65,7 +65,6 @@ final class UpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     private func refreshSchedule(automaticChecksEnabled: Bool) {
         schedule = .resolve(saved: UserDefaults.standard.string(forKey: scheduleKey),
-                            bundleIdentifier: Bundle.main.bundleIdentifier,
                             automaticChecksEnabled: automaticChecksEnabled)
     }
 
@@ -79,7 +78,7 @@ final class UpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     /// The schedule a new install starts with.
     func resetSchedule() {
-        setSchedule(.resolve(saved: nil, bundleIdentifier: Bundle.main.bundleIdentifier, automaticChecksEnabled: true))
+        setSchedule(.resolve(saved: nil, automaticChecksEnabled: true))
     }
 
     func checkForUpdates() {

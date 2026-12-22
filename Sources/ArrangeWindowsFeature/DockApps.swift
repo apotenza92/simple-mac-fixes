@@ -62,6 +62,8 @@ extension ArrangeSetup {
             guard let id = app.bundleIdentifier else { continue }
             let zones = AppZones(setup: setup)
             guard zones.listing(for: app) == nil else { continue }
+            // A new install: the standard setup sends some apps to Other apps.
+            if seen == nil, (setup.followsOtherApps ?? []).contains(where: { $0.lowercased() == id.lowercased() }) { continue }
             if (seen ?? []).contains(id.lowercased()) {
                 // A Dock app listed once and not listed now: the person took it out, so it
                 // follows Other apps. This also covers apps taken out before that rule.

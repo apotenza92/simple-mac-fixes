@@ -11,8 +11,6 @@ public enum Feature: String, CaseIterable, Identifiable {
     case fitDock
     case instantDock
     case instantSpaces
-    case desktopShortcuts
-    case hyperKey
 
     public var id: String { rawValue }
 
@@ -22,8 +20,6 @@ public enum Feature: String, CaseIterable, Identifiable {
         case .mouseScrollReversal: "Classic mouse wheel scrolling"
         case .greenButtonMaximize: "Maximize windows"
         case .instantSpaces: "Instant space switching"
-        case .desktopShortcuts: "Space shortcuts"
-        case .hyperKey: "Hyper key"
         case .instantDock: "Instant Dock"
         case .fitDock: "Fit the Dock to the screen"
         case .dockWindowPreviews: "Window previews in the Dock"
@@ -48,11 +44,6 @@ public enum Feature: String, CaseIterable, Identifiable {
             "Hold Option and click a folder in the Dock to open it in a Finder window."
         case .instantSpaces:
             "Turns off the slide when you move between spaces with your keyboard shortcuts, so the next space shows at once."
-        case .desktopShortcuts:
-            "Extra keyboard shortcuts for getting around your spaces."
-        case .hyperKey:
-            "Caps Lock works as Control, Option and Command held together, so you can use it "
-                + "for your own shortcuts. Press it by itself for Escape. Hold Shift too to add Shift."
         case .fitDock:
             "Sets the Dock's size to suit the main screen. "
                 + "Your own Dock settings come back when you turn this off."
@@ -62,41 +53,12 @@ public enum Feature: String, CaseIterable, Identifiable {
         }
     }
 
-    /// A fix that only works while another is on, shown under it.
-    public var parent: Feature? {
-        self == .desktopShortcuts ? .instantSpaces : nil
-    }
+    /// Every fix starts on: the owner's own settings are the defaults (22 December 2026).
+    public var enabledByDefault: Bool { true }
 
-    /// Shortcuts the fix adds, as keys to press and what they do, for listing under it.
-    public var shortcuts: [(keys: [String], action: String)] {
-        switch self {
-        case .hyperKey:
-            [(["⇪", "Esc"], "Turn Caps Lock on or off"),
-             (["⇪", "V"], "Paste as plain text")]
-        case .desktopShortcuts:
-            [(["⌃", "⌥", "⌘", "1 – 9"], "Go to that space"),
-             (["⌃", "⌥", "⌘", "Tab"], "Next space"),
-             (["⌃", "⌥", "⌘", "~"], "Previous space")]
-        default: []
-        }
-    }
-
-    /// Spells out the key symbols used in `shortcuts`.
-    public static let keyNames = "⌃ = Control   ⌥ = Option   ⌘ = Command\n"
-        + "Together they're often known as Hyper key without Shift."
-
-    /// Defaults must suit someone who just wants their Mac to behave. Instant Dock and
-    /// instant spaces, and new shortcuts that can clash with ones people already use,
-    /// wait to be turned on. Fit the Dock starts on, at the user's request.
-    public var enabledByDefault: Bool {
-        switch self {
-        case .instantDock, .instantSpaces, .desktopShortcuts, .hyperKey: false
-        default: true
-        }
-    }
-
-    /// Fixes that used to start on. Installs from before keep them as they were.
-    public static let formerlyOnByDefault: [Feature] = [.instantDock, .instantSpaces, .desktopShortcuts]
+    /// Fixes that started on, then off, before every fix started on. Installs from before keep
+    /// them as they were.
+    public static let formerlyOffByDefault: [Feature] = [.instantDock, .instantSpaces]
 
     public var defaultsKey: String { "feature.\(rawValue).enabled" }
 
@@ -106,9 +68,8 @@ public enum Feature: String, CaseIterable, Identifiable {
         case .mouseScrollReversal: .mouseScrollReversal
         case .greenButtonMaximize: .greenButtonMaximize
         case .dockWindowPreviews, .dockFolderFinder: .dockClicks
-        case .instantSpaces, .desktopShortcuts: .spaceSwitching
+        case .instantSpaces: .spaceSwitching
         case .instantDock, .fitDock: .dockHiding
-        case .hyperKey: .hyperKey
         }
     }
 }
@@ -117,8 +78,7 @@ public enum Feature: String, CaseIterable, Identifiable {
 /// while the overlapping fix is on; Settings notes any that keep running.
 public struct ConflictingApp: Equatable {
     public enum Area: Equatable {
-        case finderCut, mouseScrollReversal, greenButtonMaximize, spaceSwitching, dockClicks, dockHiding, keyboardControl,
-             hyperKey
+        case finderCut, mouseScrollReversal, greenButtonMaximize, spaceSwitching, dockClicks, dockHiding, keyboardControl
     }
 
     public let name: String
@@ -139,7 +99,6 @@ public struct ConflictingApp: Equatable {
         ConflictingApp(name: "DockDoor", bundleIdentifier: "com.ethanbills.DockDoor", area: .dockClicks),
         ConflictingApp(name: "InSpace", bundleIdentifier: "com.gameslayer999.inspace", area: .spaceSwitching),
         ConflictingApp(name: "Blink", bundleIdentifier: "com.thekoppe.Blink", area: .spaceSwitching),
-        ConflictingApp(name: "Hyperkey", bundleIdentifier: "com.knollsoft.Hyperkey", area: .hyperKey),
         ConflictingApp(name: "Simple Mac Keyboard Control", bundleIdentifier: "com.apotenza.KeyControl", area: .keyboardControl, isReplaced: true),
     ]
 

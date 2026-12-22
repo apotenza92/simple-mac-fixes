@@ -22,16 +22,11 @@ public final class FitDockFeature {
         self.defaults = defaults
     }
 
-    /// The magnification of a new install: twice the Dock's size (the user's request).
-    public static let standardMagnification = 2.0
-    /// The default smallest size (the user's request of 6 December 2026: a minimum, 48 by default).
-    public static let standardMinimumTileSize: CGFloat = 48
-
-    /// How many times the Dock's size an icon grows to under the pointer; 1 turns magnification
-    /// off. Nil leaves the Dock's own magnification alone.
-    public var magnification: Double? {
-        didSet { if isRunning, magnification != oldValue { applyMagnification() } }
-    }
+    /// The default smallest size (the owner's own setting, the default since 22 December 2026;
+    /// 48 before).
+    public static let standardMinimumTileSize: CGFloat = 32
+    /// The default before, which people who already had the app keep.
+    public static let formerMinimumTileSize: CGFloat = 48
 
     /// The smallest size this gives the Dock, in points: one of `tileSizes` (the user's request
     /// of 6 December 2026: a laptop's 32 was too small). The Dock still fits the screen above it.
@@ -65,6 +60,7 @@ public final class FitDockFeature {
         }
         // Started from the app's controller, on the main thread.
         MainActor.assumeIsolated { fit() }
+        moveOldMagnification()
         return true
     }
 
@@ -77,6 +73,8 @@ public final class FitDockFeature {
     /// Puts back the person's own Dock size, if this changed it. A size the person set since
     /// this last set one is theirs, and stays.
     public func restore() {
+        // A magnification from before it was the Dock's own must not come back later.
+        defaults.removeObject(forKey: Self.oldMagnificationKey)
         guard let saved = defaults.dictionary(forKey: Self.savedKey) else { return }
         let changedByPerson = sizedByPerson
             || (lastSet.flatMap { set in Dock.tileSize().map { abs($0 - set) > 0.5 } } ?? false)
@@ -88,12 +86,7 @@ public final class FitDockFeature {
             Thread.sleep(forTimeInterval: Dock.settleTime)
             Dock.setTileSize(CGFloat(size))
         }
-        let magnificationChangedByPerson = lastMagnification.map { $0 != Self.dockMagnification() } ?? false
-        if !magnificationChangedByPerson, let on = saved["magnification"] as? Bool {
-            if let size = saved["largesize"] as? Double { Dock.setMagnifiedSize(CGFloat(size)) }
-            if Dock.magnification() != on { Dock.setMagnification(on) }
-        }
-        lastMagnification = nil
+        Self.putBackOldMagnification(saved)
         if let autoHide = saved["autohide"] as? Bool, Dock.autoHide() != autoHide { Dock.setAutoHide(autoHide) }
         defaults.removeObject(forKey: Self.savedKey)
     }
@@ -145,12 +138,6 @@ public final class FitDockFeature {
             saved["tilesize"] = Double(size)
             defaults.set(saved, forKey: Self.savedKey)
         }
-        if let lastMagnification, lastMagnification != Self.dockMagnification(),
-           var saved = defaults.dictionary(forKey: Self.savedKey) {
-            saved["magnification"] = Dock.magnification()
-            saved["largesize"] = Dock.magnifiedSize().map(Double.init)
-            defaults.set(saved, forKey: Self.savedKey)
-        }
         // The same notice comes when only the screens' usable area changes, as it does for
         // each change to the Dock's own size, edge or auto-hide. Those are the person's (or
         // another app's), and they stay until the displays change (the user's request).
@@ -163,47 +150,70 @@ public final class FitDockFeature {
         if let now = Dock.tileSize(), abs(now - size) > 0.5 { setTileSize(size) }
         lastSet = size
         sizedByPerson = false
-        applyMagnification()
     }
 
     // MARK: Magnification
 
-    /// The magnification this last set: on with a size in points, or off.
-    private struct MagnificationState: Equatable {
-        var on: Bool
-        var size: CGFloat?
+    // The Dock's own setting, the same one as in System Settings (the owner's request of 22
+    // December 2026: "match and respect the native system magnification setting"). This app keeps
+    // no copy: Settings reads it from the Dock and writes it to the Dock, and only when the
+    // person picks a value.
 
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            guard lhs.on == rhs.on else { return false }
-            guard lhs.on else { return true }
-            return abs((lhs.size ?? 0) - (rhs.size ?? 0)) <= 0.5
+    /// How many times the Dock's size an icon grows to under the pointer; 0 is off.
+    public static func currentMagnification() -> Double {
+        guard let large = Dock.magnifiedSize(), let tile = Dock.tileSize() else { return 0 }
+        return magnification(isOn: Dock.magnification() == true, tileSize: tile, magnifiedSize: large)
+    }
+
+    /// The multiple for the Dock's settings. On with a magnified size no larger than the Dock grows
+    /// nothing, but it is on: 1, never off (the owner's report: turned on from the Dock's own menu,
+    /// with both sizes 48, it stayed "Off" in Settings).
+    static func magnification(isOn: Bool, tileSize: CGFloat, magnifiedSize: CGFloat) -> Double {
+        guard isOn, tileSize > 0 else { return 0 }
+        return max(1, Double(magnifiedSize / tileSize))
+    }
+
+    /// Sets the Dock's own magnification. 1 or less turns it off and keeps the Dock's magnified size.
+    public static func setMagnification(_ factor: Double) {
+        guard let tile = Dock.tileSize() else { return }
+        setMagnification(factor, tileSize: tile)
+    }
+
+    private static func setMagnification(_ factor: Double, tileSize: CGFloat) {
+        guard let size = magnifiedSize(tileSize: tileSize, factor: factor) else {
+            Dock.setMagnification(false)
+            return
         }
+        // The size first, so the Dock never grows to the old size.
+        Dock.setMagnifiedSize(size)
+        Dock.setMagnification(true)
     }
 
-    private var lastMagnification: MagnificationState?
+    /// The app's own magnification setting of before, a multiple.
+    private static let oldMagnificationKey = "fitDock.magnification"
 
-    private static func dockMagnification() -> MagnificationState {
-        MagnificationState(on: Dock.magnification() ?? false, size: Dock.magnifiedSize())
-    }
-
-    /// Sets the Dock's magnification to the chosen multiple of its size. The person's own
-    /// magnification is saved first, the first time this changes it.
-    private func applyMagnification() {
-        guard let magnification, let tile = Dock.tileSize() else { return }
-        if var saved = defaults.dictionary(forKey: Self.savedKey), saved["magnification"] == nil {
-            saved["magnification"] = Dock.magnification() ?? false
-            saved["largesize"] = Dock.magnifiedSize().map(Double.init)
+    /// Once, after an update from a version that had its own magnification: a multiple that the
+    /// person picked becomes the Dock's own setting. Without one, a run that ended in a crash
+    /// gets the Dock's own setting back.
+    private func moveOldMagnification() {
+        var saved = defaults.dictionary(forKey: Self.savedKey) ?? [:]
+        if let chosen = defaults.object(forKey: Self.oldMagnificationKey) as? Double {
+            if let tile = lastSet ?? Dock.tileSize() { Self.setMagnification(chosen, tileSize: tile) }
+            defaults.removeObject(forKey: Self.oldMagnificationKey)
+        } else {
+            Self.putBackOldMagnification(saved)
+        }
+        if saved["magnification"] != nil {
+            saved["magnification"] = nil
+            saved["largesize"] = nil
             defaults.set(saved, forKey: Self.savedKey)
         }
-        if let size = Self.magnifiedSize(tileSize: tile, factor: magnification) {
-            // The size first, so the Dock never grows to the old size.
-            if Dock.magnifiedSize().map({ abs($0 - size) > 0.5 }) ?? true { Dock.setMagnifiedSize(size) }
-            if Dock.magnification() != true { Dock.setMagnification(true) }
-            lastMagnification = MagnificationState(on: true, size: size)
-        } else {
-            if Dock.magnification() != false { Dock.setMagnification(false) }
-            lastMagnification = MagnificationState(on: false, size: nil)
-        }
+    }
+
+    private static func putBackOldMagnification(_ saved: [String: Any]) {
+        guard let on = saved["magnification"] as? Bool else { return }
+        if let size = saved["largesize"] as? Double { Dock.setMagnifiedSize(CGFloat(size)) }
+        if Dock.magnification() != on { Dock.setMagnification(on) }
     }
 
     /// The magnified size for a multiple of the Dock's size, in points: never more than the
@@ -213,11 +223,26 @@ public final class FitDockFeature {
         return min(tileRange.upperBound, (tileSize * CGFloat(factor)).rounded())
     }
 
-    /// The choices for a Dock of this size: 1 (off), then every tenth from 1.1 up to the
-    /// largest multiple that the Dock's largest magnified size (128 points) allows.
-    public static func magnificationChoices(tileSize: CGFloat) -> [Double] {
+    /// The choices for a Dock of this size: 0 (off), then every tenth from 1.1 up to the largest
+    /// multiple that the Dock's largest magnified size (128 points) allows. A value between them,
+    /// set in System Settings, is a choice of its own while the Dock has it (`current`), so the
+    /// menu shows what the Dock has; so is 1, on with no growth.
+    public static func magnificationChoices(tileSize: CGFloat, current: Double = 0) -> [Double] {
         let largest = max(11, Int((tileRange.upperBound * 10 / max(tileSize, 1)).rounded(.down)))
-        return [1] + (11...largest).map { Double($0) / 10 }
+        let steps = [0] + (11...largest).map { Double($0) / 10 }
+        let shown = shownMagnification(current)
+        return steps.contains(shown) ? steps : (steps + [shown]).sorted()
+    }
+
+    /// A multiple as the menu shows it: in hundredths, and 0 only when it is off.
+    public static func shownMagnification(_ current: Double) -> Double {
+        (current * 100).rounded() / 100
+    }
+
+    /// "1.5×", or "1.47×" for a value between the steps.
+    public static func magnificationTitle(_ factor: Double) -> String {
+        let isStep = abs(factor * 10 - (factor * 10).rounded()) < 0.001
+        return String(format: isStep ? "%.1f×" : "%.2f×", factor)
     }
 
     /// The Dock's size now, in points.

@@ -48,62 +48,56 @@ public enum AppShape: String, CaseIterable, Sendable {
 }
 
 extension ZoneWindowSize {
-    /// The template for a size (UI: Extra small to Extra large): a share of the screen, with a
-    /// largest size in points (the owner's request of 9 December 2026: "a % based size but then
-    /// with some hard maximums"). From X Small to X Large, in four equal steps (XX Small and XX Large one more step each way, see `stepFraction`):
-    /// - at most 40% to 80% of the screen's width (10 points of share a step) and 60% to 88% of
-    ///   its height (7 a step);
-    /// - at most the size on the owner's 2560 × 1440 screen, which stays as it was: 819 × 655,
-    ///   1050 × 763, 1280 × 872, 1510 × 980, 1741 × 1089 (32% to 68% of its width, 49% to 81.5%
-    ///   of its height).
-    /// Each size keeps one shape, width to height, on every screen: 1.25, 1.38, 1.47, 1.54 and
-    /// 1.6. The window is the largest of that shape inside those limits. So a screen of 2560 or
-    /// more (also an ultrawide or a 6K screen) gets the sizes in points, and a smaller one the
-    /// shares: on a 13-inch laptop 588 × 470 to 1176 × 736, on 1920 × 1000 766 × 612 to
-    /// 1407 × 880. Before, each size also had a least width (660 to 1260): on the laptop that
-    /// made Extra large 86% of the width, and on 1080p it stayed 68% (the owner's report). A
-    /// tall window takes one of the sizes with its width and height swapped (`ZoneApp.flipped`).
+    /// Use the top five steps of the original seven-step scale. The old Large is
+    /// now Medium. The old lower endpoint remains only as a calculation reference.
+    private var fraction: CGFloat {
+        CGFloat(Self.steps.firstIndex(of: self)! + 2) / 6
+    }
+
+    fileprivate static let lowerAnchor = SizeRule(width: 0.30, height: 0.53, minWidth: 0,
+        maxWidth: 589, minHeight: 0, maxHeight: 546, ratios: (589.0 / 546)...(589.0 / 546))
+
+    public var shape: CGFloat {
+        switch self {
+        case .extraSmall: 1050.0 / 763
+        case .small: 1280.0 / 872
+        case .medium: 1510.0 / 980
+        case .large: 1741.0 / 1089
+        case .extraLarge: 1971.0 / 1197
+        }
+    }
+
+    /// Interpolate the two endpoint areas, then recover the sides from this preset's shape.
+    func scaled(from small: CGSize, to large: CGSize, portrait: Bool = false) -> CGSize {
+        if self == .extraLarge { return large }
+        let area = small.width * small.height
+        guard area > 0 else { return .zero }
+        let target = area * pow(large.width * large.height / area, fraction)
+        let ratio = portrait ? 1 / shape : shape
+        return CGSize(width: sqrt(target * ratio), height: sqrt(target / ratio))
+    }
+
+    public var standardLimit: SizeLimit {
+        let shares = scaled(from: CGSize(width: 0.30, height: 0.30 / Self.lowerAnchor.ratios.lowerBound),
+                            to: CGSize(width: 0.90, height: 0.90 / Self.extraLarge.shape))
+        let cap = scaled(from: CGSize(width: 589, height: 546), to: CGSize(width: 1971, height: 1197))
+        return SizeLimit(share: shares.width, largestWidth: cap.width.rounded())
+    }
+
     public var rule: SizeRule { rule(standardLimit) }
 
-    /// The size's rule with the person's limits (the Sizes page, `WindowSizes`): its share of the
-    /// screen's width, its share of the height (`SizeLimit.heightShare`) and its largest size, in
-    /// the size's own shape.
     public func rule(_ limit: SizeLimit) -> SizeRule {
         let ratio = shape
         let largest = CGFloat(limit.largestWidth)
-        return SizeRule(width: CGFloat(limit.share), height: CGFloat(limit.heightShare), minWidth: 0,
+        // A screen can constrain one endpoint by width and the other by height.
+        // Interpolate after fitting both. Custom limits remain independent.
+        let preset = self != .extraLarge && limit == standardLimit ? self : nil
+        return SizeRule(width: limit.share, height: limit.heightShare, minWidth: 0,
                         maxWidth: largest, minHeight: 0, maxHeight: (largest / ratio).rounded(),
-                        ratios: ratio...ratio)
+                        ratios: ratio...ratio, preset: preset)
     }
 
-    /// The built-in limits: 40% to 80% of the screen's width, and the size on the owner's 2560
-    /// screen as the largest.
-    public var standardLimit: SizeLimit {
-        let t = Self.stepFraction(self)
-        let largest = ((0.32 + (0.68 - 0.32) * t) * AppProfiles.referenceArea.width).rounded()
-        return SizeLimit(share: 0.40 + 0.40 * t, largestWidth: Double(largest))
-    }
-
-    /// The size's shape, width to height: 1.25 for Extra small to 1.6 for Extra large. It is the
-    /// shape of the size on the owner's 2560 screen, and the person does not change it.
-    public var shape: CGFloat {
-        let t = Self.stepFraction(self)
-        let reference = AppProfiles.referenceArea
-        let width = ((0.32 + (0.68 - 0.32) * t) * reference.width).rounded()
-        let height = ((0.49 + (0.815 - 0.49) * t) * reference.height).rounded()
-        return width / height
-    }
-
-    /// 0 for X Small to 1 for X Large, in steps of a quarter. XX Small (-0.25) and XX Large
-    /// (1.25) are one more step on the same line (the owner's request of 9 December 2026: "more
-    /// sizes"), so the five sizes before keep their limits: 30% and 90% of the screen's width,
-    /// and 589 × 546 and 1971 × 1197 on the owner's 2560 screen.
-    static func stepFraction(_ size: ZoneWindowSize) -> CGFloat {
-        let index = steps.firstIndex(of: size) ?? 2
-        return CGFloat(index - 1) / 4
-    }
-
-    /// The seven sizes that go up in step, XX Small to XX Large.
+    /// The five choices in menu order.
     public static let steps: [ZoneWindowSize] = allCases
 
     /// The size nearest to an app shape: the size that the menu of an app's row shows when the
@@ -184,7 +178,13 @@ public struct WindowSizes: Codable, Equatable, Sendable {
     func normalized() -> WindowSizes {
         var result = WindowSizes()
         for size in ZoneWindowSize.steps {
-            if let limit = limits[size.rawValue] { result.set(limit, for: size) }
+            // Prefer a current choice when both old and new endpoint limits exist.
+            let legacy: SizeLimit? = switch size {
+            case .extraSmall: limits["xxSmall"]
+            case .extraLarge: limits["xxLarge"]
+            default: nil
+            }
+            if let limit = limits[size.rawValue] ?? legacy { result.set(limit, for: size) }
         }
         return result
     }
@@ -205,7 +205,14 @@ public struct SizeRule: Sendable, Equatable {
     /// Width to height.
     public var ratios: ClosedRange<CGFloat>
 
+    var preset: ZoneWindowSize? = nil
+
     public func size(on screen: CGSize) -> CGSize {
+        if let preset {
+            let size = preset.scaled(from: ZoneWindowSize.lowerAnchor.size(on: screen),
+                                     to: ZoneWindowSize.extraLarge.rule.size(on: screen))
+            return CGSize(width: size.width.rounded(), height: size.height.rounded())
+        }
         // An ultrawide's extra width is room, not size: its width counts as far as a 16:9-ish
         // screen of its height (`shapeWidth`).
         var w = min(width * WindowLayout.shapeWidth(of: screen), maxWidth)
@@ -264,23 +271,18 @@ public enum AppProfiles {
             || bundleIdentifier.lowercased().hasPrefix(listed.lowercased() + ".")
     }
 
-    /// A size on its side: the sizes with the width and the height swapped. When the largest
-    /// of them is higher than the screen, the heights go up in equal steps from X Small's
-    /// (or the screen's height) to the screen's height at XX Large, with XX Small one step below, so each size is still another height
-    /// (the owner's report of 6 December 2026: on the laptop Medium, Large and Extra large were
-    /// all as high as the screen, and the choice changed nothing). Each keeps its shape, so a
-    /// lower window is also narrower.
+    /// Portrait, as shares of the same size in Landscape (the owner's request of 22 December 2026:
+    /// "can we set portrait to be some % of the landscape in width and height"): narrower and
+    /// taller, with 91% of its area, so a size looks about as large either way.
+    public static let portraitWidth: CGFloat = 0.7
+    public static let portraitHeight: CGFloat = 1.3
+
+    /// A size in Portrait, cut only at the screen's height. Before, a screen too short for X Large
+    /// turned on its side made every Portrait size much smaller, also those that fit.
     public static func flippedSize(_ step: ZoneWindowSize, screen: CGSize, sizes: WindowSizes = .standard) -> CGSize {
-        let size = sizes.rule(for: step).size(on: screen)
-        // From X Small (its height as before) to the screen's height at XX Large, in five equal
-        // steps, and XX Small one step below X Small (seven sizes since 9 December 2026).
-        guard let index = ZoneWindowSize.steps.firstIndex(of: step),
-              sizes.rule(for: .xxLarge).size(on: screen).width > screen.height else {
-            return CGSize(width: size.height, height: size.width)
-        }
-        let lowest = min(sizes.rule(for: .extraSmall).size(on: screen).width, screen.height)
-        let height = (lowest + (screen.height - lowest) * CGFloat(index - 1) / 5).rounded()
-        return CGSize(width: (size.height * height / size.width).rounded(), height: height)
+        let wide = sizes.rule(for: step).size(on: screen)
+        return CGSize(width: (wide.width * portraitWidth).rounded(),
+                      height: min((wide.height * portraitHeight).rounded(), screen.height))
     }
 
     /// The usable part of the user's 2560 × 1440 screen.
@@ -297,24 +299,8 @@ public enum AppProfiles {
         sizes.rule(for: chosen ?? otherAppsSize)
     }
 
-    /// The largest size that Arrange asks for a window with no learnt place: X Large on this
-    /// screen, with the built-in limits. A maximized or very large window then does not hide
-    /// every window round it.
-    public static func largestOwnSize(screen: CGSize) -> CGSize {
-        WindowSizes.standard.rule(for: .extraLarge).size(on: screen)
-    }
-
-    /// The size that Arrange asks for a window with no learnt place: the size that the window
-    /// has now, each side at most the side of `largestOwnSize` (the owner's request of
-    /// 9 December 2026: "smarter and much more automated"). Before, every app got one size
-    /// (Small) whatever size its window had.
-    public static func ownSize(_ size: CGSize, screen: CGSize) -> CGSize {
-        let largest = largestOwnSize(screen: screen)
-        return CGSize(width: min(size.width, largest.width).rounded(), height: min(size.height, largest.height).rounded())
-    }
-
     /// The window size for an app in a zone on a screen (`SizeRule`). With `flipped` (nil: not
-    /// flipped), the width and the height are swapped, see `flippedSize`.
+    /// flipped), the size is in Portrait, see `flippedSize`.
     public static func size(for app: AppInfo, otherAppsSize: ZoneWindowSize, chosen: ZoneWindowSize? = nil,
                             flipped: Bool? = nil, screen: CGSize = referenceArea,
                             sizes: WindowSizes = .standard) -> CGSize {

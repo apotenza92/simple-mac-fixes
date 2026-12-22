@@ -18,9 +18,10 @@ public enum UpdateCheckSchedule: String, CaseIterable, Identifiable {
         case .startup, .weekly, .never: return 7 * 86400
         }
     }
-    public static func resolve(saved: String?, bundleIdentifier: String?, automaticChecksEnabled: Bool) -> Self {
+    public static func resolve(saved: String?, automaticChecksEnabled: Bool) -> Self {
         guard automaticChecksEnabled else { return .never }
         if let saved, let schedule = Self(rawValue: saved), schedule != .never { return schedule }
-        return bundleIdentifier == "com.apotenza.SimpleMacFixes.beta" ? .startup : .weekly
+        // The owner's own choice, the default since 22 December 2026 (weekly before).
+        return .startup
     }
 }

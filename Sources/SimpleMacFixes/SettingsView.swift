@@ -10,7 +10,7 @@ import SwiftUI
 /// tab was too tall). Every fix is on the tab of the thing it changes; there is no tab of
 /// general fixes (the user's request of 4 December 2026). Zones is the zone editor itself.
 enum SettingsTab: String, CaseIterable {
-    case general, windows, zones, dock, keyboard, mouse, shortcuts
+    case general, windows, zones, dock, keyboard, mouse
 
     var title: String {
         switch self {
@@ -20,7 +20,6 @@ enum SettingsTab: String, CaseIterable {
         case .dock: "Dock"
         case .keyboard: "Keyboard"
         case .mouse: "Mouse"
-        case .shortcuts: "Shortcuts"
         }
     }
 
@@ -32,7 +31,6 @@ enum SettingsTab: String, CaseIterable {
         case .dock: "dock.rectangle"
         case .keyboard: "keyboard"
         case .mouse: "computermouse"
-        case .shortcuts: "command"
         }
     }
 
@@ -45,7 +43,7 @@ enum SettingsTab: String, CaseIterable {
 
 /// A group of fixes with a name, shown as one section.
 enum FixGroup: CaseIterable {
-    case maximize, spaces, dockClicks, dockSize, finder, mouse, hyper
+    case maximize, spaces, dockClicks, dockSize, finder, mouse
 
     var title: String {
         switch self {
@@ -55,7 +53,6 @@ enum FixGroup: CaseIterable {
         case .dockSize: "Size and speed"
         case .finder: "Finder"
         case .mouse: "Scroll wheel"
-        case .hyper: "Hyper key"
         }
     }
 
@@ -68,7 +65,6 @@ enum FixGroup: CaseIterable {
         case .dockSize: "How big the Dock is and how fast it comes and goes."
         case .finder: "Moving files with the keyboard."
         case .mouse: "How a mouse wheel scrolls."
-        case .hyper: "One key for your own shortcuts."
         }
     }
 
@@ -82,10 +78,9 @@ extension Feature {
         case .finderCut: .finder
         case .mouseScrollReversal: .mouse
         case .greenButtonMaximize: .maximize
-        case .instantSpaces, .desktopShortcuts: .spaces
+        case .instantSpaces: .spaces
         case .dockWindowPreviews, .dockFolderFinder: .dockClicks
         case .fitDock, .instantDock: .dockSize
-        case .hyperKey: .hyper
         }
     }
 
@@ -96,7 +91,6 @@ extension Feature {
         // Cut and paste is a key in Finder, so it is with the other keys.
         case .finder: .keyboard
         case .mouse: .mouse
-        case .hyper: .shortcuts
         }
     }
 }
@@ -158,9 +152,6 @@ struct SettingsView: View {
             volume
             fixes(.finder)
         case .mouse: fixes(.mouse)
-        case .shortcuts:
-            fixes(.hyper)
-            hyperAppKeys
         }
     }
 
@@ -172,7 +163,6 @@ struct SettingsView: View {
         case .zones, .mouse: EmptyView()
         case .dock: fixes(.dockSize)
         case .keyboard: brightnessSection
-        case .shortcuts: hyperTextKeys
         }
     }
 
@@ -180,26 +170,13 @@ struct SettingsView: View {
     private func fixes(_ group: FixGroup) -> some View {
         Section {
             ForEach(group.features) { feature in
-                Group {
-                    Toggle(isOn: Binding(
-                        get: { features.isEnabled(feature) },
-                        set: { features.setEnabled(feature, $0) }
-                    )) {
-                        Text(feature.title)
-                        // Inside the switch's own row, so the shortcuts stay with it.
-                        if feature.shortcuts.isEmpty {
-                            Text(feature.detail)
-                        } else {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(feature.detail)
-                                ShortcutList(shortcuts: feature.shortcuts)
-                            }
-                        }
-                    }
+                Toggle(isOn: Binding(
+                    get: { features.isEnabled(feature) },
+                    set: { features.setEnabled(feature, $0) }
+                )) {
+                    Text(feature.title)
+                    Text(feature.detail)
                 }
-                // A fix that needs another sits under it, and waits while that's off.
-                .padding(.leading, feature.parent == nil ? 0 : 20)
-                .disabled(feature.parent.map { !features.isActive($0) } ?? false)
                 if feature == .greenButtonMaximize {
                     Picker(selection: Binding(
                         get: { features.maximizeGap },
@@ -213,7 +190,7 @@ struct SettingsView: View {
                         Text("Leaves space between a maximized window and the edges of the screen.")
                     }
                     .padding(.leading, 20)
-                    .disabled(!features.isActive(.greenButtonMaximize))
+                    .disabled(!features.isEnabled(.greenButtonMaximize))
                 }
                 if feature == .fitDock {
                     dockMinimumSizePicker
@@ -221,7 +198,7 @@ struct SettingsView: View {
                 }
                 if isLastInArea(feature, of: group) {
                     conflictNote(for: feature.conflictArea,
-                                 active: Feature.allCases.contains { $0.conflictArea == feature.conflictArea && features.isActive($0) })
+                                 active: Feature.allCases.contains { $0.conflictArea == feature.conflictArea && features.isEnabled($0) })
                 }
             }
         } header: {
@@ -229,7 +206,7 @@ struct SettingsView: View {
         }
     }
 
-    /// The smallest size Fit the Dock gives the Dock: each size the Dock snaps to, 48 by default.
+    /// The smallest size Fit the Dock gives the Dock: each size the Dock snaps to.
     private var dockMinimumSizePicker: some View {
         Picker(selection: Binding(
             get: { features.dockMinimumSize },
@@ -243,27 +220,26 @@ struct SettingsView: View {
             Text("The dock will not get smaller than this.")
         }
         .padding(.leading, 20)
-        .disabled(!features.isActive(.fitDock))
+        .disabled(!features.isEnabled(.fitDock))
     }
 
-    /// 1 is Off; the largest choice depends on the Dock's size, since the Dock can grow an
+    /// The Dock's own magnification, the same as in System Settings, so it works with Fit the
+    /// Dock off too. 0 is Off; the largest choice depends on the Dock's size, since the Dock can grow an
     /// icon to 128 points at most.
     private var dockMagnificationPicker: some View {
-        let choices = FitDockFeature.magnificationChoices(tileSize: FitDockFeature.currentTileSize() ?? 48)
-        let shown = min(features.dockMagnification, choices.last ?? 1)
+        let current = features.dockMagnification
+        let choices = FitDockFeature.magnificationChoices(tileSize: FitDockFeature.currentTileSize() ?? 48, current: current)
         return Picker(selection: Binding(
-            get: { choices.min { abs($0 - shown) < abs($1 - shown) } ?? 1 },
+            get: { FitDockFeature.shownMagnification(current) },
             set: { features.dockMagnification = $0 }
         )) {
             ForEach(choices, id: \.self) { factor in
-                Text(factor <= 1 ? "Off" : String(format: "%.1f×", factor)).tag(factor)
+                Text(factor == 0 ? "Off" : FitDockFeature.magnificationTitle(factor)).tag(factor)
             }
         } label: {
             Text("Magnification")
-            Text("How much the icon under the pointer grows, as a multiple of the Dock's size.")
+            Text("How much the icon under the pointer grows. This is your Mac's own Dock setting, so a change here or in System Settings shows in both.")
         }
-        .padding(.leading, 20)
-        .disabled(!features.isActive(.fitDock))
     }
 
     @ViewBuilder
@@ -327,51 +303,6 @@ struct SettingsView: View {
     }
 
     /// A section's name with a line or two about it under it.
-    /// The keys that move and delete text under Hyper (`HyperKey`), the user's Karabiner rules.
-    private static let textKeys: [(keys: [String], action: String)] = [
-        (["⇪", "H J K L"], "Arrow keys"),
-        (["⇪", ";"], "Back one word"),
-        (["⇪", "'"], "Forward one word"),
-        (["⇪", "I"], "Start of the line"),
-        (["⇪", "O"], "End of the line"),
-        (["⇪", "U"], "Page up"),
-        (["⇪", "P"], "Page down"),
-        (["⇪", "M"], "Delete"),
-        (["⇪", "N"], "Delete one word"),
-        (["⇪", ","], "Delete forward"),
-        (["⇪", "."], "Delete one word forward"),
-        (["⇪", "Delete"], "Delete forward"),
-        (["⇪", "Space"], "Return"),
-    ]
-
-    /// The keys that open apps under Hyper (`HyperKey.appKeys`), the user's Raycast hotkeys.
-    private var hyperAppKeys: some View {
-        Section {
-            ShortcutList(shortcuts: HyperKey.appKeys.map { ($0.shift ? ["⇪", "⇧", $0.key] : ["⇪", $0.key], $0.app.name) },
-                         keyNames: features.hyperKeyHidesAppInFront
-                             ? "Brings the app forward, or opens it when it is not open. When the app is in front, the key hides it."
-                             : "Brings the app forward, or opens it when it is not open.")
-                .disabled(!features.isActive(.hyperKey))
-            Toggle(isOn: Binding(get: { features.hyperKeyHidesAppInFront },
-                                 set: { features.hyperKeyHidesAppInFront = $0 })) {
-                Text("Hide the app when it is in front")
-                Text("Press the key again to hide the app. Press it once more to show it.")
-            }
-            .disabled(!features.isActive(.hyperKey))
-        } header: {
-            heading("Opening apps", "Keys that work with Caps Lock held, in any app.")
-        }
-    }
-
-    private var hyperTextKeys: some View {
-        Section {
-            ShortcutList(shortcuts: Self.textKeys, keyNames: "Hold Shift too with the keys that move, to select as you move.")
-                .disabled(!features.isActive(.hyperKey))
-        } header: {
-            heading("Moving and deleting text", "Keys that work with Caps Lock held, in any app.")
-        }
-    }
-
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
@@ -507,7 +438,6 @@ extension SettingsTab {
         case .dock: 360
         case .keyboard: 360
         case .mouse: 160
-        case .shortcuts: 420
         }
     }
 }
@@ -640,35 +570,5 @@ extension SettingsTabsController {
     private static func scrollViews(in view: NSView) -> [NSScrollView] {
         if let scrollView = view as? NSScrollView { return [scrollView] }
         return view.subviews.flatMap { scrollViews(in: $0) }
-    }
-}
-
-/// Keyboard shortcuts as keycaps beside what they do.
-private struct ShortcutList: View {
-    let shortcuts: [(keys: [String], action: String)]
-    var keyNames = Feature.keyNames
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                ForEach(shortcuts.indices, id: \.self) { index in
-                    GridRow {
-                        HStack(spacing: 3) {
-                            ForEach(shortcuts[index].keys, id: \.self) { key in
-                                Text(key)
-                                    .font(.callout)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            }
-                        }
-                        Text(shortcuts[index].action)
-                    }
-                }
-            }
-            Text(keyNames)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
     }
 }

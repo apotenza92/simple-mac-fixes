@@ -152,9 +152,9 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1470, height: 923)).width, onScreen.width)
         XCTAssertLessThan(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 1920, height: 1001)).width, onScreen.width)
         XCTAssertEqual(AppProfiles.size(for: mail, in: .bottomLeft, screen: CGSize(width: 3840, height: 2060)), onScreen)
-        // Reeder is Medium, like every app with no chosen size (the owner's request).
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1280)
-        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 882)
+        // Reeder is Small, like every app with no chosen size (the owner's request).
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight).width, 1131)
+        XCTAssertEqual(AppProfiles.size(for: reeder, in: .topRight, screen: CGSize(width: 1470, height: 923)).width, 802)
     }
 
     func testEveryWindowKeepsACornerOutsideTheOthersOfItsRegion() {
@@ -467,10 +467,10 @@ final class AppProfilesTests: XCTestCase {
         }
     }
 
-    func testAnAppWithNoChosenSizeIsMedium() {
+    func testAnAppWithNoChosenSizeIsSmall() {
         // No app has a size, a least width or an orientation of its own: every app with no
-        // chosen size takes the size for other apps (Medium), Ardia and Mail too.
-        let small = CGSize(width: 1280, height: 872)
+        // chosen size takes the size for other apps (Small), Ardia and Mail too.
+        let small = CGSize(width: 1131, height: 770)
         for info in [app("com.microsoft.teams2"), app("com.t3tools.t3code"), app("app.reeder"), app("com.apple.Notes"),
                      app("com.example.plain"), app("com.apple.mail"), app("com.apple.finder"), app("com.apple.reminders"),
                      app("com.ardia.browser", browser: true), app("com.google.Chrome", browser: true),
@@ -494,7 +494,7 @@ final class AppProfilesTests: XCTestCase {
             let size = AppProfiles.size(for: app(id, category: category), in: region, screen: screen)
             return (size.width / size.height * 100).rounded() / 100
         }
-        // Every app is Medium, so every app has Medium's shape.
+        // Every app is Small, so every app has Small's shape.
         XCTAssertEqual(ratio("net.whatsapp.WhatsApp", "public.app-category.social-networking", .bottomRight), 1.47)
         XCTAssertEqual(ratio("com.apple.mail", nil, .bottomLeft), 1.47)
         XCTAssertEqual(ratio("com.apple.Notes", nil, .bottomLeft), 1.47)
@@ -535,8 +535,8 @@ final class AppProfilesTests: XCTestCase {
     }
 
     func testAnAppWithNoChosenSizeTakesTheSizeForOtherApps() {
-        // An app with no chosen size takes the size for other apps, Medium in every zone.
+        // An app with no chosen size takes the size for other apps, Small in every zone.
         XCTAssertEqual(AppProfiles.size(for: app("com.example.unknown"), in: .bottomRight),
-                       CGSize(width: 1280, height: 872))
+                       CGSize(width: 1131, height: 770))
     }
 }

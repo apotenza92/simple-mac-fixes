@@ -28,7 +28,7 @@ final class MainSlotsTests: XCTestCase {
         // One stack in the middle: one boat step apart, down and to the right.
         let largest = CGSize(width: max(stack[0].frame.width, stack[1].frame.width),
                              height: max(stack[0].frame.height, stack[1].frame.height))
-        let step = WindowLayout.boatStep(for: largest, overlap: WindowLayout.boatOverlap)
+        let step = WindowLayout.boatStep(for: largest, overlap: CGFloat(ArrangeSetup.plain.overlapsInUse.boats))
         XCTAssertEqual(abs(stack[0].frame.minY - stack[1].frame.minY), step.height)
         XCTAssertEqual(stack[0].frame.union(stack[1].frame).midX, S.ultrawide.midX, accuracy: 2)
     }

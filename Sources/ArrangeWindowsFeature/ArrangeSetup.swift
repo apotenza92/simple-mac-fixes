@@ -251,19 +251,15 @@ public enum ZoneSpacing: String, Codable, CaseIterable, Sendable {
 /// not take it, and its edge sat in the wrong place); an app's own switch now swaps the width and
 /// the height of any size (`ZoneApp.flipped`). A saved Tall loads as Small.
 public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
-    /// XX Small and XX Large were added on 9 December 2026 (the owner's request: "more sizes").
-    /// The raw values of the others stay, so saved choices keep their size.
-    case xxSmall, extraSmall, small, medium, large, extraLarge, xxLarge
+    case extraSmall, small, medium, large, extraLarge
 
     public var size: CGSize {
         switch self {
-        case .xxSmall: CGSize(width: 640, height: 520)
-        case .extraSmall: CGSize(width: 768, height: 576)
-        case .small: CGSize(width: 960, height: 680)
-        case .medium: CGSize(width: 1152, height: 768)
-        case .large: CGSize(width: 1280, height: 800)
-        case .extraLarge: CGSize(width: 1440, height: 860)
-        case .xxLarge: CGSize(width: 1600, height: 940)
+        case .extraSmall: CGSize(width: 960, height: 680)
+        case .small: CGSize(width: 1152, height: 768)
+        case .medium: CGSize(width: 1280, height: 800)
+        case .large: CGSize(width: 1440, height: 860)
+        case .extraLarge: CGSize(width: 1600, height: 940)
         }
     }
 
@@ -272,6 +268,8 @@ public enum ZoneWindowSize: String, Codable, CaseIterable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "xxSmall" { self = .extraSmall; return }
+        if raw == "xxLarge" { self = .extraLarge; return }
         if raw == Self.legacyTall { self = .small; return }
         guard let size = ZoneWindowSize(rawValue: raw) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
@@ -287,9 +285,8 @@ extension ZoneWindowSize {
     /// had its own before (Middle Extra large, Top left Large, Top right Small, Bottom right Extra
     /// small), so the size menu of most apps in the Middle zone showed Extra large. The Zones
     /// window does not show this value, so a saved zone gets it too (`ArrangeSetup.normalized`).
-    /// Small from 2 December 2026 (the owner's choice; Medium for a short time before). Medium
-    /// again since 10 December 2026: the owner's own setup became the default for a new install.
-    public static let usual: ZoneWindowSize = .medium
+    /// Small since 22 December 2026 (the owner's choice; Medium from 10 December, Small before).
+    public static let usual: ZoneWindowSize = .small
 }
 
 /// Whether an app's windows are main windows or go round them (Main and around only).
@@ -306,7 +303,7 @@ public struct ZoneApp: Codable, Equatable, Sendable {
     /// Nil: the window's own size (`AppProfiles.ownSize`). Else a template (`ZoneWindowSize.rule`): a
     /// share of each screen, so one choice scales on every screen.
     public var size: ZoneWindowSize?
-    /// The width and the height of the size swapped, for a tall window. Nil: not swapped.
+    /// Portrait: the size narrower and taller (`AppProfiles.flippedSize`). Nil: Landscape.
     public var flipped: Bool?
 
     public init(bundleIdentifier: String, role: AppRole? = nil, size: ZoneWindowSize? = nil, flipped: Bool? = nil) {
@@ -503,14 +500,15 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
     /// A zone at each of the 9 places (the owner's request: zones are made only at a place, so
     /// every place has one). The corners and the middle take the kinds that the five old regions
     /// took; the four edges take no apps until the person moves one there. The lists, sizes, roles
-    /// and first places are the owner's own setup of 10 December 2026 (the owner's request: "the
+    /// and first places are the owner's own setup of 22 December 2026, first of 10 December (the owner's request: "the
     /// settings i have now at each zone should be the app default on a new install"). On a new
     /// install the lists keep only the apps that are in the Dock (`withDockApps`), so an app that
     /// is not on the Mac changes nothing.
     public static let standard = ArrangeSetup(zones: [
         Zone(id: "topLeft", name: "Top left", anchor: .topLeft, layout: .cornerSteps,
              takes: [.browsers], otherAppsSize: .usual,
-             apps: [ZoneApp(bundleIdentifier: "com.ardia.browser", size: .large)], firstPlace: .top),
+             apps: [ZoneApp(bundleIdentifier: "com.ardia.browser", size: .large),
+                    ZoneApp(bundleIdentifier: "com.google.Chrome", size: .large)], firstPlace: .top),
         Zone(id: "topRight", name: "Top right", anchor: .topRight, layout: .cornerSteps,
              takes: [.reading], otherAppsSize: .usual,
              apps: [ZoneApp(bundleIdentifier: "com.microsoft.teams2", size: .small)], firstPlace: .top),
@@ -528,17 +526,26 @@ public struct ArrangeSetup: Codable, Equatable, Sendable {
                  .map { ZoneApp(bundleIdentifier: $0, size: .extraSmall) },
              firstPlace: .top),
         Zone(id: "top", name: "Top", anchor: .top, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
-        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
+        Zone(id: "left", name: "Left", anchor: .left, layout: .diagonal, otherAppsSize: .usual,
+             apps: [ZoneApp(bundleIdentifier: "com.ardia.browser.app.lodlkdfmihgonocnmddehnfgiljnadcf",
+                            size: .medium, flipped: true)], firstPlace: .top),
         Zone(id: "right", name: "Right", anchor: .right, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
         Zone(id: "bottom", name: "Bottom", anchor: .bottom, layout: .diagonal, otherAppsSize: .usual, firstPlace: .top),
         Zone(id: "middle", name: "Middle", anchor: .middle, layout: .mainAndAround(MainAndAround()),
              takes: [.work, .other], otherAppsSize: .usual,
              apps: [ZoneApp(bundleIdentifier: "com.t3tools.t3code", role: .main, size: .medium),
-                    ZoneApp(bundleIdentifier: "ai.openclaw.mac", size: .small, flipped: true),
-                    ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main, size: .large),
+                    ZoneApp(bundleIdentifier: "ai.openclaw.mac", size: .large),
+                    ZoneApp(bundleIdentifier: "com.anthropic.claudefordesktop", role: .main, size: .medium),
                     ZoneApp(bundleIdentifier: "com.microsoft.Outlook", role: .main, size: .large),
-                    ZoneApp(bundleIdentifier: "com.apple.Music", size: .medium)]),
-    ])
+                    ZoneApp(bundleIdentifier: "com.apple.Music", size: .large),
+                    ZoneApp(bundleIdentifier: "com.anthropic.aibo.macOS"),
+                    ZoneApp(bundleIdentifier: "org.moonfin.app", size: .large),
+                    ZoneApp(bundleIdentifier: "com.nousresearch.hermes-bundled", role: .main),
+                    ZoneApp(bundleIdentifier: "com.electron.pocket-casts")]),
+    ], otherAppsRole: .main,
+       // The apps that the owner took out of the lists.
+       followsOtherApps: ["com.apple.systempreferences", "com.apple.Terminal", "com.openai.codex",
+                          "com.butterpaper.desktop.beta", "app.reeder", "io.raindrop.macapp"])
 
     public func zone(id: Zone.ID) -> Zone? {
         zones.first { $0.id == id }

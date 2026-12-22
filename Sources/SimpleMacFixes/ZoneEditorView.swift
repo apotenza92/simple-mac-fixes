@@ -612,11 +612,14 @@ struct ZoneEditorView: View {
             edit { $0.setLimit(SizeLimit(share: limit.share, largestWidth: Double(points)), for: size) }
         })
         let range = Int(SizeLimit.widthRange.lowerBound)...Int(SizeLimit.widthRange.upperBound)
+        var shares = Set(stride(from: 20, through: 100, by: 5))
+        shares.insert(Int((size.standardLimit.share * 100).rounded()))
+        shares.insert(share.wrappedValue)
         return GridRow {
             Text(size.title)
                 .fixedSize()
             Picker("Share of the screen", selection: share) {
-                ForEach(Array(stride(from: 20, through: 100, by: 5)), id: \.self) { Text("\($0)%").tag($0) }
+                ForEach(shares.sorted(), id: \.self) { Text("\($0)%").tag($0) }
             }
             .labelsHidden()
             .fixedSize()

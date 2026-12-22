@@ -119,7 +119,7 @@ final class ZoneEditorModelTests: XCTestCase {
     }
 
     func testEveryZoneHasTheSameSizeForOtherApps() {
-        XCTAssertEqual(ZoneWindowSize.usual, .medium)
+        XCTAssertEqual(ZoneWindowSize.usual, .small)
         for zone in ArrangeSetup.standard.zones {
             XCTAssertEqual(zone.otherAppsSize, .usual, zone.id)
         }
@@ -197,7 +197,7 @@ final class ZoneEditorModelTests: XCTestCase {
     func testOverlapsAreGlobal() {
         var model = ZoneEditorModel(setup: .standard, selectedID: "middle")
         XCTAssertNil(model.setup.overlaps)
-        XCTAssertEqual(model.setup.overlapsInUse, Overlaps(boats: 0.9, oars: 0.8, diagonal: 0.9))
+        XCTAssertEqual(model.setup.overlapsInUse, Overlaps(boats: 0.85, oars: 0.8, diagonal: 0.9))
         model.setOverlaps(Overlaps(boats: 0.8, oars: 0.333, diagonal: 7))
         XCTAssertEqual(model.setup.overlaps, Overlaps(boats: 0.8, oars: 0.33, diagonal: 1))
         model.setOverlaps(Overlaps(boats: -1, oars: .nan, diagonal: 0.9))
@@ -649,34 +649,6 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ZoneWindowSize.self, from: Data(#""tall""#.utf8)), .small)
     }
 
-    func testFlippingSwapsTheWidthAndTheHeight() {
-        // On a screen where every size fits on its side, a flip only swaps the two sides.
-        let portrait = CGSize(width: 1336, height: 2560)
-        for step in ZoneWindowSize.steps {
-            let wide = step.rule.size(on: portrait)
-            XCTAssertEqual(AppProfiles.flippedSize(step, screen: portrait), CGSize(width: wide.height, height: wide.width))
-        }
-    }
-
-    func testEveryFlippedSizeHasItsOwnHeight() {
-        // The owner's report: on the laptop Medium, Large and Extra large were all as high as the
-        // screen. The heights now go up in equal steps to the screen's height, each in its shape.
-        for screen in [AppProfiles.referenceArea, AppProfiles.compactArea] {
-            let sizes = ZoneWindowSize.steps.map { AppProfiles.flippedSize($0, screen: screen) }
-            let heights = sizes.map(\.height)
-            // X Small keeps its height of before; XX Small is one step below it.
-            XCTAssertEqual(heights[1], ZoneWindowSize.extraSmall.rule.size(on: screen).width)
-            XCTAssertEqual(heights.last, screen.height)
-            let steps = zip(heights.dropFirst(), heights).map { $0 - $1 }
-            XCTAssertTrue(steps.allSatisfy { $0 > 0 }, "\(heights)")
-            XCTAssertLessThanOrEqual((steps.max() ?? 0) - (steps.min() ?? 0), 1, "\(heights)")
-            for (step, size) in zip(ZoneWindowSize.steps, sizes) {
-                let wide = step.rule.size(on: screen)
-                XCTAssertEqual(size.width / size.height, wide.height / wide.width, accuracy: 0.01)
-            }
-        }
-    }
-
     func testTheFlipSwitchSavesOnlyAChange() {
         var model = model()
         let before = model
@@ -782,7 +754,7 @@ final class ZoneEditorModelTests: XCTestCase {
 
     func testTheWordsAreThoseOfTheDesign() {
         XCTAssertEqual(ZoneWindowSize.allCases.map(\.title),
-                       ["XX Small", "X Small", "Small", "Medium", "Large", "X Large", "XX Large"])
+                       ["X Small", "Small", "Medium", "Large", "X Large"])
         XCTAssertFalse(ZoneWindowSize.allCases.map(\.title).contains("Usual"), "the menu never shows Usual")
         XCTAssertEqual(AppRole.allCases.map(\.title), ["Centre", "Around"])
         XCTAssertEqual(ZoneLayoutKind.allCases.map(\.title),
@@ -882,34 +854,28 @@ final class LastZoneRaiseTests: XCTestCase {
         XCTAssertTrue(plan.raiseGroups.isEmpty)
     }
 
-    /// The five sizes are on one line (the owner's request): equal steps in width and in height
-    /// on the owner's screen, equal steps in the least width, squarer when small and wider when
-    /// large, and each size keeps its shape on every screen.
-    func testTheFiveSizesAreEquidistant() {
-        let sizes = ZoneWindowSize.steps.map { $0.rule.size(on: AppProfiles.referenceArea) }
-        // Seven sizes since 9 December 2026: XX Small and XX Large are one more step each way.
-        XCTAssertEqual(sizes[3].width, 1280)
-        XCTAssertEqual(sizes.first?.width, 589)
-        XCTAssertEqual(sizes.last?.width, 1971)
-        let widths = zip(sizes.dropFirst(), sizes).map { $0.width - $1.width }
-        let heights = zip(sizes.dropFirst(), sizes).map { $0.height - $1.height }
-        for step in widths { XCTAssertEqual(step, widths[0], accuracy: 1.5, "\(widths)") }
-        for step in heights { XCTAssertEqual(step, heights[0], accuracy: 1.5, "\(heights)") }
-        // The largest sizes are the sizes on the 2560 screen, and the shares go up in equal steps.
-        XCTAssertEqual(ZoneWindowSize.steps.map(\.rule.maxWidth), sizes.map(\.width))
-        XCTAssertEqual(ZoneWindowSize.steps.map(\.rule.maxHeight), sizes.map(\.height))
-        for (rule, share) in zip(ZoneWindowSize.steps.map(\.rule), [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90]) {
-            XCTAssertEqual(rule.width, share, accuracy: 0.001)
+    func testFiveSizesHaveEqualPercentageStepsInArea() {
+        let laptop = CGSize(width: 1460, height: 949)
+        for screen in [laptop, AppProfiles.referenceArea, AppProfiles.compactArea,
+                       CGSize(width: 1920, height: 1000), CGSize(width: 3440, height: 1336)] {
+            let sizes = ZoneWindowSize.steps.map { $0.rule.size(on: screen) }
+            assertGeometricAreas(sizes)
+            if screen == laptop {
+                XCTAssertEqual(sizes.first, CGSize(width: 665, height: 483))
+                XCTAssertEqual(sizes[2], CGSize(width: 946, height: 614))
+                XCTAssertEqual(sizes.last, CGSize(width: 1314, height: 798))
+            } else if screen == AppProfiles.referenceArea {
+                XCTAssertEqual(sizes.first, CGSize(width: 927, height: 674))
+                XCTAssertEqual(sizes.last, CGSize(width: 1971, height: 1197))
+                XCTAssertEqual(ZoneWindowSize.steps.map(\.rule.maxWidth), sizes.map(\.width))
+                XCTAssertEqual(ZoneWindowSize.steps.map(\.rule.maxHeight), sizes.map(\.height))
+            }
         }
-        // A smaller screen gets the shares: on 1920 × 1000, Extra large is 73% of the width and
-        // 88% of the height (it was 68% wide); on a 13-inch laptop, 80% and 83% (it was 86% wide).
-        XCTAssertEqual(ZoneWindowSize.extraLarge.rule.size(on: CGSize(width: 1920, height: 1000)), CGSize(width: 1407, height: 880))
-        XCTAssertEqual(ZoneWindowSize.extraLarge.rule.size(on: AppProfiles.compactArea), CGSize(width: 1176, height: 736))
         let ratios = ZoneWindowSize.steps.map { $0.rule.ratios.lowerBound }
         XCTAssertEqual(ratios, ratios.sorted())
-        XCTAssertEqual(ratios[1], 1.25, accuracy: 0.01)
-        XCTAssertEqual(ratios[5], 1.6, accuracy: 0.01)
-        XCTAssertEqual(ratios.first ?? 0, 1.08, accuracy: 0.01)
+        XCTAssertEqual(ratios[1], 1.47, accuracy: 0.01)
+        XCTAssertEqual(ratios[3], 1.6, accuracy: 0.01)
+        XCTAssertEqual(ratios.first ?? 0, 1.38, accuracy: 0.01)
         XCTAssertEqual(ratios.last ?? 0, 1.65, accuracy: 0.01)
         for screen in [AppProfiles.compactArea, CGSize(width: 1920, height: 1012), CGSize(width: 3840, height: 2060)] {
             for (size, ratio) in zip(ZoneWindowSize.steps, ratios) {
@@ -917,5 +883,14 @@ final class LastZoneRaiseTests: XCTestCase {
                 XCTAssertEqual(made.width / made.height, ratio, accuracy: 0.01, "\(size) on \(screen)")
             }
         }
+    }
+}
+
+private func assertGeometricAreas(_ sizes: [CGSize], file: StaticString = #filePath, line: UInt = #line) {
+    let areas = sizes.map { $0.width * $0.height }
+    let factor = pow(areas.last! / areas.first!, 1.0 / 4)
+    for (a, b) in zip(areas, areas.dropFirst()) {
+        // Each side is rounded to a whole point.
+        XCTAssertEqual(b / a, factor, accuracy: 0.005, "\(sizes)", file: file, line: line)
     }
 }

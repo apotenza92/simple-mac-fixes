@@ -136,7 +136,7 @@ final class MenuBarController: NSObject {
         var size: ZoneWindowSize?
         var zone: Zone.ID?
         var role: AppRole?
-        /// Orientation: Portrait is the app's width and height swapped.
+        /// Orientation: Portrait is narrower and taller.
         var portrait: Bool?
 
         init(app: String, info: AppInfo, size: ZoneWindowSize? = nil, zone: Zone.ID? = nil) {

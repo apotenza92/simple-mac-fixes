@@ -102,6 +102,8 @@ final class AroundStartTests: XCTestCase {
     func testTheFirstAroundWindowGoesToTheBottomLeftOnAnAnticlockwiseBottomLeftStart() {
         let area = Sample.large
         var setup = ArrangeSetup.standard
+        // The apps that no zone lists go round the main window here.
+        setup.otherAppsRole = nil
         let middle = setup.zones.firstIndex { $0.id == "middle" }!
         func firstAround(_ values: MainAndAround) -> (hull: CGRect, around: CGRect) {
             setup.zones[middle].layout = .mainAndAround(values)

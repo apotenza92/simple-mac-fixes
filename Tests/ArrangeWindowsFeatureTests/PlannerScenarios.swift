@@ -20,7 +20,7 @@ struct Scenario {
     var windows: [SampleWindow]
     /// The zones. The ultrawide scenarios were recorded when an ultrawide got two middles by
     /// itself; now they set Main slots to 2 (`Sample.twoMainSlots`) and give the same plans.
-    var setup: ArrangeSetup = .standard
+    var setup: ArrangeSetup = .ownersFirst
 }
 
 enum Sample {
@@ -89,7 +89,7 @@ enum Sample {
     /// The setup with Word, Excel, Butter Paper and Xcode listed as boats in the middle zone,
     /// after the apps listed there. Since 9 December 2026 an app that no zone lists is an oar,
     /// whatever its shape (the Automatic choice was removed), so a test of several boats lists them.
-    static func withBoats(_ setup: ArrangeSetup = .standard) -> ArrangeSetup {
+    static func withBoats(_ setup: ArrangeSetup = .ownersFirst) -> ArrangeSetup {
         var setup = setup
         guard let index = setup.zones.firstIndex(where: { $0.id == "middle" }) else { return setup }
         for app in [word, excel, butter, xcode] {
@@ -100,7 +100,7 @@ enum Sample {
         return setup
     }
 
-    static func mainSlots(_ slots: Int, in setup: ArrangeSetup = .standard) -> ArrangeSetup {
+    static func mainSlots(_ slots: Int, in setup: ArrangeSetup = .ownersFirst) -> ArrangeSetup {
         var setup = setup
         let index = setup.zones.firstIndex { $0.id == "middle" }!
         if case .mainAndAround(var values) = setup.zones[index].layout {

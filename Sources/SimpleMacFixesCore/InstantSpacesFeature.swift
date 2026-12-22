@@ -2,8 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Your keyboard shortcuts for moving left and right between desktops switch
-/// instantly, without the slide; separately, Control-Option-Command with a number,
-/// Tab or the ~ key jumps between desktops. Either or both can be on.
+/// instantly, without the slide.
 ///
 /// The keys are caught at the HID level, ahead of the window server's own
 /// shortcut handling, so the system's settings never change and nothing needs
@@ -28,21 +27,6 @@ public final class InstantSpacesFeature {
     private var swallowedKeyDowns = Set<Int64>()
     private var predicted: (display: String, index: Int)?
     private var lastSwipe: CFAbsoluteTime = 0
-    // Set from the main thread, read on the tap thread.
-    private var wanted = (system: true, jumps: true)
-
-    /// Which shortcuts are caught: the system's left and right ones, made instant,
-    /// and this app's own desktop shortcuts.
-    public func configure(systemShortcuts: Bool, desktopShortcuts: Bool) {
-        let changed = lock.withLock { () -> Bool in
-            defer { wanted = (systemShortcuts, desktopShortcuts) }
-            return wanted != (systemShortcuts, desktopShortcuts)
-        }
-        guard changed, let runLoop = lock.withLock({ runLoop }) else { return }
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in self?.refresh() }
-        CFRunLoopWakeUp(runLoop)
-    }
-
     public init() {}
 
     public var isRunning: Bool { lock.withLock { port != nil } }
@@ -58,7 +42,7 @@ public final class InstantSpacesFeature {
             ready.signal()
             if started { CFRunLoopRun() }
         }
-        thread.name = "Simple Mac Fixes desktop shortcuts"
+        thread.name = "Simple Mac Fixes instant Spaces"
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
@@ -107,8 +91,7 @@ public final class InstantSpacesFeature {
     }
 
     private func refresh() {
-        let wanted = lock.withLock { self.wanted }
-        shortcuts = SpaceShortcuts.current(system: wanted.system, jumps: wanted.jumps)
+        shortcuts = SpaceShortcuts.current()
         naturalScrolling = DockSwipe.naturalScrolling()
     }
 
@@ -167,13 +150,6 @@ public final class InstantSpacesFeature {
         switch action {
         case .left: return current > 0 ? current - 1 : nil
         case .right: return current + 1 < isDesktop.count ? current + 1 : nil
-        // Wrapping jumps straight across in one go, never past either end.
-        case .next: return isDesktop.count > 1 ? (current + 1) % isDesktop.count : nil
-        case .previous: return isDesktop.count > 1 ? (current + isDesktop.count - 1) % isDesktop.count : nil
-        case let .desktop(number):
-            // Desktop N counts desktops only, skipping full-screen apps, as Mission Control labels them.
-            let desktops = isDesktop.indices.filter { isDesktop[$0] }
-            return number < desktops.count ? desktops[number] : nil
         }
     }
 }

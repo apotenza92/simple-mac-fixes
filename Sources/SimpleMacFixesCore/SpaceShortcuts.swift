@@ -5,10 +5,6 @@ import Foundation
 public struct SpaceShortcut: Equatable {
     public enum Action: Equatable {
         case left, right
-        /// Like left and right, but wrapping around at the ends.
-        case next, previous
-        /// Desktop N as Mission Control numbers them, zero-based.
-        case desktop(Int)
     }
 
     public let keyCode: Int64
@@ -21,45 +17,23 @@ public struct SpaceShortcut: Equatable {
 }
 
 /// The system's own "Move left/right a space" shortcuts, read live so the same
-/// keys switch instantly, plus Control-Option-Command-1…9 to jump to a desktop
-/// and Control-Option-Command-Tab and -` to cycle through every space.
-///
-/// The system's "Switch to Desktop N" shortcuts are left alone: macOS only
-/// offers them for desktops that already exist. Its settings are never changed.
+/// keys switch instantly. No shortcuts are added.
 public enum SpaceShortcuts {
     public static let modifierMask: CGEventFlags = [.maskControl, .maskShift, .maskAlternate, .maskCommand]
     private static let leftIDs = [79, 80], rightIDs = [81, 82]
     private static let noKey: Int64 = 65535
-
-    /// Control-Option-Command and 1 to 9 on the number row.
-    public static let jumpModifiers: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
-    private static let numberRowKeyCodes: [Int64] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
-    public static let desktopJumps: [SpaceShortcut] = numberRowKeyCodes.enumerated().map {
-        SpaceShortcut(keyCode: $0.element, modifiers: jumpModifiers, action: .desktop($0.offset))
-    } + [
-        SpaceShortcut(keyCode: 48, modifiers: jumpModifiers, action: .next),     // Tab
-        SpaceShortcut(keyCode: 50, modifiers: jumpModifiers, action: .previous), // ` (the ~ key)
-    ]
 
     /// The system's own defaults when a shortcut has never been changed: ⌃← and ⌃→.
     private static let defaults: [Int: (keyCode: Int64, modifiers: CGEventFlags)] = [
         79: (123, .maskControl), 81: (124, .maskControl),
     ]
 
-    /// The system's left and right shortcuts and, separately, this app's own desktop shortcuts.
-    public static func current(system: Bool, jumps: Bool) -> [SpaceShortcut] {
-        var shortcuts: [SpaceShortcut] = []
-        if system {
-            let domain = "com.apple.symbolichotkeys" as CFString
-            CFPreferencesAppSynchronize(domain)
-            shortcuts = parse(CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain) as? [String: Any])
-        }
-        // The system's own shortcuts come first if someone has given one the same keys.
-        return shortcuts + (jumps ? desktopJumps : [])
+    public static func current() -> [SpaceShortcut] {
+        let domain = "com.apple.symbolichotkeys" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return parse(CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain) as? [String: Any])
     }
 
-    /// The system's move-left and move-right shortcuts. `hotKeys` is the
-    /// `AppleSymbolicHotKeys` dictionary, keyed by shortcut ID.
     public static func parse(_ hotKeys: [String: Any]?) -> [SpaceShortcut] {
         var shortcuts: [SpaceShortcut] = []
         for id in leftIDs + rightIDs {

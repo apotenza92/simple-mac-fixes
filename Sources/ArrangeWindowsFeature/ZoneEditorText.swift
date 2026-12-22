@@ -65,13 +65,11 @@ extension ZoneWindowSize {
     /// The name in the size menu of an app's row.
     public var title: String {
         switch self {
-        case .xxSmall: "XX Small"
         case .extraSmall: "X Small"
         case .small: "Small"
         case .medium: "Medium"
         case .large: "Large"
         case .extraLarge: "X Large"
-        case .xxLarge: "XX Large"
         }
     }
 }

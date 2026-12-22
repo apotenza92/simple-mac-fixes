@@ -99,7 +99,8 @@ final class ArrangeSetupTests: XCTestCase {
         // The four edges take no apps, so the five old regions sort every app as before.
         for id in ["top", "left", "right", "bottom"] {
             XCTAssertEqual(ArrangeSetup.standard.zone(id: id)?.takes, [], id)
-            XCTAssertEqual(ArrangeSetup.standard.zone(id: id)?.apps, [], id)
+            // Left lists one app, the owner's own choice.
+            XCTAssertEqual(ArrangeSetup.standard.zone(id: id)?.apps.count, id == "left" ? 1 : 0, id)
         }
         for region in LegacyRegion.allCases {
             guard let zone = ArrangeSetup.standard.zone(id: region.rawValue) else { return XCTFail(region.rawValue) }
@@ -255,6 +256,21 @@ final class ArrangeSetupTests: XCTestCase {
 
     // MARK: Sizes
 
+    func testRemovedSizesLoadAtTheNearestEndpoint() throws {
+        let decoder = JSONDecoder()
+        for (raw, expected) in [("xxSmall", ZoneWindowSize.extraSmall), ("xxLarge", .extraLarge)] {
+            let data = Data(#"{"bundleIdentifier":"example","size":"\#(raw)"}"#.utf8)
+            let app = try decoder.decode(ZoneApp.self, from: data)
+            XCTAssertEqual(app.size, expected)
+            let limit = SizeLimit(share: 0.55, largestWidth: 900)
+            let old = WindowSizes(limits: [raw: limit])
+            XCTAssertEqual(old.normalized().limits, [expected.rawValue: limit])
+            let current = SizeLimit(share: 0.65, largestWidth: 1200)
+            let both = WindowSizes(limits: [raw: limit, expected.rawValue: current])
+            XCTAssertEqual(both.normalized().limits, [expected.rawValue: current])
+        }
+    }
+
     /// The Sizes page: the person's limits for a size change the planner's size for it, and the
     /// built-in limits are saved as no choice.
     func testTheSizesPageChangesTheSizes() throws {
@@ -264,15 +280,15 @@ final class ArrangeSetupTests: XCTestCase {
         let before = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: laptop).size
         XCTAssertEqual(before, ZoneWindowSize.small.rule.size(on: laptop))
 
-        // Small up to 70% of the screen: wider on the laptop, the same on the 2560 screen.
+        // Small up to 70% of the screen: wider on the laptop, capped at 1050 on the 2560 screen.
         model.setLimit(SizeLimit(share: 0.7, largestWidth: 1050), for: .small)
         XCTAssertNotNil(model.setup.sizes)
         let wider = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: laptop).size
-        // 70% of the width is 1029; 81% of the height (721) in Small's shape is 992.
-        XCTAssertEqual(wider.width, 992)
+        // 70% of the width is 1029 and the height fits.
+        XCTAssertEqual(wider.width, 1029)
         XCTAssertGreaterThan(wider.width, before.width)
         XCTAssertEqual(PlanApp(info: other, zones: AppZones(setup: model.setup), screen: AppProfiles.referenceArea).size,
-                       CGSize(width: 1050, height: 763))
+                       CGSize(width: 1050, height: 715))
         // A larger largest size: larger on the 2560 screen, in the same shape.
         model.setLimit(SizeLimit(share: 0.7, largestWidth: 1400), for: .small)
         let large = PlanApp(info: other, zones: AppZones(setup: model.setup), screen: AppProfiles.referenceArea).size
@@ -414,11 +430,12 @@ final class ArrangeSetupTests: XCTestCase {
             "com.example.gone": "nowhere",        // names no zone
         ])
         XCTAssertEqual(setup.zone(id: "middle")?.apps.map(\.bundleIdentifier), ["com.t3tools.t3code", "ai.openclaw.mac", "com.anthropic.claudefordesktop",
-                        "com.microsoft.Outlook", "com.apple.Music", "com.apple.mail"])
+                        "com.microsoft.Outlook", "com.apple.Music", "com.anthropic.aibo.macOS", "org.moonfin.app",
+                        "com.nousresearch.hermes-bundled", "com.electron.pocket-casts", "com.apple.mail"])
         XCTAssertEqual(setup.zone(id: "bottomLeft")?.apps.map(\.bundleIdentifier),
                        ["com.apple.iCal", "com.apple.Notes", "com.apple.reminders"])
         XCTAssertEqual(setup.zone(id: "bottomRight")?.apps.map(\.bundleIdentifier).last, "com.example.chat")
-        XCTAssertEqual(setup.zone(id: "topLeft")?.apps.map(\.bundleIdentifier), ["com.ardia.browser", "com.example.news"])
+        XCTAssertEqual(setup.zone(id: "topLeft")?.apps.map(\.bundleIdentifier), ["com.ardia.browser", "com.google.Chrome", "com.example.news"])
         XCTAssertEqual(zone(app("com.apple.mail"), in: setup), "middle")
         XCTAssertEqual(zone(app("com.example.chat"), in: setup), "bottomRight")
         XCTAssertEqual(zone(app("com.example.gone"), in: setup), "middle")

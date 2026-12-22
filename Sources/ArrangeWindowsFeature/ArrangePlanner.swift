@@ -5,9 +5,8 @@ import CoreGraphics
 public struct PlanApp: Sendable, Equatable {
     /// The zone its windows go to.
     public var zone: Zone.ID
-    /// The size to ask for the window on this screen. An arrange gives each window its own size
-    /// (`AppProfiles.ownSize`, `sized`). `init(info:zones:screen:)` gives the app's size
-    /// (`AppProfiles.size`).
+    /// The size to ask for the window on this screen: the size chosen for the app, else the size
+    /// for other apps (`AppProfiles.size`).
     public var size: CGSize
     /// Its place in its zone's list, when the zone lists it (`AppZones.rank`).
     public var rank: Int?
@@ -21,10 +20,6 @@ public struct PlanApp: Sendable, Equatable {
     /// Its place in its zone's list when it is a listed main app. With several main slots and a
     /// hull for each, the lowest is hull 1 (T3 Code in the standard zones).
     public var mainRank: Int?
-    /// The person chose a size or an orientation for the app (the Zones tab or the menu bar
-    /// menu). Then `sized` keeps that size.
-    public var hasChosenSize: Bool = false
-
     public init(zone: Zone.ID, size: CGSize, rank: Int? = nil, neverHull: Bool = false,
                 least: CGSize? = nil, isHull: Bool = false, mainRank: Int? = nil) {
         self.zone = zone
@@ -55,17 +50,8 @@ public struct PlanApp: Sendable, Equatable {
                   neverHull: listing?.app.role == .around,
                   least: nil, isHull: isMain,
                   mainRank: isMain ? listing?.rank : nil)
-        hasChosenSize = listing?.app.size != nil || listing?.app.flipped != nil
     }
 
-    /// The same facts with the size of one window (`AppProfiles.ownSize`), for the zone plan. An
-    /// app with a size or an orientation that the person chose keeps the size of that choice.
-    public func sized(_ size: CGSize) -> PlanApp {
-        guard !hasChosenSize else { return self }
-        var app = self
-        app.size = size
-        return app
-    }
 }
 
 /// One window, as the planner sees it: plain values, so a plan needs no Accessibility.

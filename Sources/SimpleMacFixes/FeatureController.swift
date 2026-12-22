@@ -17,7 +17,6 @@ final class FeatureController: ObservableObject {
     private let dockPreviews = DockPreviewsFeature()
     private let dockFolderFinder = DockFolderFinderFeature()
     private let instantSpaces = InstantSpacesFeature()
-    private let hyperKey = HyperKeyFeature()
     private let instantDock = InstantDockFeature()
     private let fitDock = FitDockFeature()
     private let windowArranger = WindowArranger()
@@ -32,29 +31,44 @@ final class FeatureController: ObservableObject {
         }))
     }
 
-    /// Some fixes now start off for new installs. Someone who already had the app keeps
-    /// them as they were: on, unless they'd turned them off. The space shortcuts were
-    /// part of instant switching, so they follow it. Runs once.
+    /// Someone who already had the app keeps the fixes and the Dock's smallest size as they
+    /// were when the defaults for new installs change. Each step runs once.
     static func migrateDefaults(in defaults: UserDefaults) {
+        migrateToDefaultsOff(in: defaults)
+        migrateToOwnersDefaults(in: defaults)
+    }
+
+    /// The owner's own settings became the defaults on 22 December 2026: Instant Dock and instant
+    /// spaces start on, and the Dock's smallest size is 32.
+    private static func migrateToOwnersDefaults(in defaults: UserDefaults) {
+        let done = "ownersDefaultsMigrated"
+        guard !defaults.bool(forKey: done) else { return }
+        defaults.set(true, forKey: done)
+        // A new install, still before setup.
+        guard defaults.bool(forKey: "hasCompletedSetup") else { return }
+        for feature in Feature.formerlyOffByDefault where defaults.object(forKey: feature.defaultsKey) == nil {
+            defaults.set(false, forKey: feature.defaultsKey)
+        }
+        if defaults.object(forKey: dockMinimumSizeKey) == nil {
+            defaults.set(Double(FitDockFeature.formerMinimumTileSize), forKey: dockMinimumSizeKey)
+        }
+    }
+
+    /// Before that, the same fixes had been changed from on to off for new installs.
+    private static func migrateToDefaultsOff(in defaults: UserDefaults) {
         let done = "featureDefaultsMigrated"
         guard !defaults.bool(forKey: done) else { return }
         defaults.set(true, forKey: done)
         // A new install, still before setup.
         guard defaults.bool(forKey: "hasCompletedSetup") else { return }
-        let instantSpaces = defaults.object(forKey: Feature.instantSpaces.defaultsKey) as? Bool ?? true
-        for feature in Feature.formerlyOnByDefault where defaults.object(forKey: feature.defaultsKey) == nil {
-            defaults.set(feature == .desktopShortcuts ? instantSpaces : true, forKey: feature.defaultsKey)
+        for feature in Feature.formerlyOffByDefault where defaults.object(forKey: feature.defaultsKey) == nil {
+            defaults.set(true, forKey: feature.defaultsKey)
         }
     }
 
     /// The switch itself. Settings shows this one.
     func isEnabled(_ feature: Feature) -> Bool {
         defaults.bool(forKey: feature.defaultsKey)
-    }
-
-    /// Whether the fix runs: on, and its parent on too.
-    func isActive(_ feature: Feature) -> Bool {
-        isEnabled(feature) && (feature.parent.map(isActive) ?? true)
     }
 
     func setEnabled(_ feature: Feature, _ enabled: Bool) {
@@ -74,16 +88,6 @@ final class FeatureController: ObservableObject {
         }
     }
 
-    /// Whether a Hyper app key hides its app when that app is in front (on by default).
-    var hyperKeyHidesAppInFront: Bool {
-        get { defaults.object(forKey: HyperKey.hidesAppInFrontKey) as? Bool ?? true }
-        set {
-            objectWillChange.send()
-            defaults.set(newValue, forKey: HyperKey.hidesAppInFrontKey)
-        }
-    }
-
-    private static let dockMagnificationKey = "fitDock.magnification"
     /// A new key: the old one held "Automatic" (16), a choice that is gone.
     private static let dockMinimumSizeKey = "fitDock.smallestSize"
 
@@ -97,18 +101,14 @@ final class FeatureController: ObservableObject {
         }
     }
 
-    /// How many times the Dock's size an icon grows to under the pointer; 1 is off.
+    /// How many times the Dock's size an icon grows to under the pointer; 0 is off. The Dock's
+    /// own setting, never a copy.
     var dockMagnification: Double {
-        get { savedDockMagnification ?? FitDockFeature.standardMagnification }
+        get { FitDockFeature.currentMagnification() }
         set {
             objectWillChange.send()
-            defaults.set(newValue, forKey: Self.dockMagnificationKey)
-            fitDock.magnification = newValue
+            FitDockFeature.setMagnification(newValue)
         }
-    }
-
-    private var savedDockMagnification: Double? {
-        defaults.object(forKey: Self.dockMagnificationKey) as? Double
     }
 
     /// A size chosen for an app in the menu bar menu: saved for the app in the zone that it goes
@@ -237,9 +237,7 @@ final class FeatureController: ObservableObject {
     func resetToDefaults() {
         objectWillChange.send()
         defaults.removeObject(forKey: MaximizeGap.defaultsKey)
-        defaults.removeObject(forKey: Self.dockMagnificationKey)
         defaults.removeObject(forKey: Self.dockMinimumSizeKey)
-        defaults.removeObject(forKey: HyperKey.hidesAppInFrontKey)
         ArrangeSetup.reset(in: defaults)
         cachedArrangeSetup = nil
         syncDockApps()
@@ -272,6 +270,8 @@ final class FeatureController: ObservableObject {
         greenButtonMaximize.dockDidChange = { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Settings shows the Dock's own magnification, which may have changed.
+                self.objectWillChange.send()
                 self.syncDockApps()
                 self.windowArranger.followDock(setup: self.arrangeSetup, gap: CGFloat(self.maximizeGap.rawValue))
             }
@@ -304,7 +304,6 @@ final class FeatureController: ObservableObject {
         dockPreviews.stop()
         dockFolderFinder.stop()
         instantSpaces.stop()
-        hyperKey.stop()
         // The Dock goes back to its own settings whenever this app isn't running.
         instantDock.restore()
         fitDock.stop()
@@ -322,7 +321,7 @@ final class FeatureController: ObservableObject {
             return true
         }
         guard let known = ConflictingApp.known.first(where: { $0.matches(bundleIdentifier) }) else { return false }
-        return known.isReplaced || Feature.allCases.contains { $0.conflictArea == known.area && isActive($0) }
+        return known.isReplaced || Feature.allCases.contains { $0.conflictArea == known.area && isEnabled($0) }
     }
 
     private func quitIfReplaced(_ app: NSRunningApplication, attempt: Int) {
@@ -358,26 +357,12 @@ final class FeatureController: ObservableObject {
              start: dockPreviews.start, stop: dockPreviews.stop)
         sync(.dockFolderFinder, running: dockFolderFinder.isRunning, trusted: trusted,
              start: dockFolderFinder.start, stop: dockFolderFinder.stop)
-        // Both shortcut features share one key watcher.
-        instantSpaces.configure(systemShortcuts: isActive(.instantSpaces), desktopShortcuts: isActive(.desktopShortcuts))
-        let wantSpaces = trusted && isActive(.instantSpaces)
-        let spacesStarted = wantSpaces && !instantSpaces.isRunning
-        if spacesStarted { _ = instantSpaces.start() }
-        if !wantSpaces, instantSpaces.isRunning { instantSpaces.stop() }
-        // The newest tap at the HID level sees each key first. Hyper must come before the space
-        // shortcuts, which take Hyper's modifiers, so it starts again after them.
-        let wantHyper = trusted && isActive(.hyperKey)
-        if wantHyper, spacesStarted, hyperKey.isRunning { hyperKey.stop() }
-        if wantHyper, !hyperKey.isRunning { _ = hyperKey.start() }
-        if !wantHyper {
-            // Also gives Caps Lock back after a run that ended in a crash.
-            if hyperKey.isRunning { hyperKey.stop() } else { HyperKeyFeature.removeMapping() }
-        }
+        sync(.instantSpaces, running: instantSpaces.isRunning, trusted: trusted,
+             start: instantSpaces.start, stop: instantSpaces.stop)
         // Needs no permission. Also undoes a previous run's change after a crash.
         sync(.instantDock, running: instantDock.isApplied, trusted: true,
              start: { [instantDock] in instantDock.apply(); return true }, stop: instantDock.restore)
         // Needs no permission. Off, it also puts back the Dock after a crash while it was on.
-        fitDock.magnification = dockMagnification
         fitDock.minimumTileSize = dockMinimumSize
         sync(.fitDock, running: fitDock.isRunning, trusted: true, start: fitDock.start, stop: fitDock.stop)
         if !isEnabled(.fitDock) { fitDock.restore() }

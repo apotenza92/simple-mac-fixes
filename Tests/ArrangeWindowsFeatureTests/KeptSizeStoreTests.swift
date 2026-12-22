@@ -141,9 +141,9 @@ final class KeptSizeStoreTests: XCTestCase {
                                         isBrowser: false),
                           zones: zones, screen: area.size)
         let frame = CGRect(x: 608, y: 321, width: 800, height: 600)
-        // Small on this laptop is 756 wide. WhatsApp has no least width of its own now: it keeps
+        // Small on this laptop is 824 wide. WhatsApp has no least width of its own now: it keeps
         // 800 × 600, and the planner learns that (`KeptSizeStore`).
-        XCTAssertEqual(app.size.width, 756, accuracy: 1)
+        XCTAssertEqual(app.size.width, 824, accuracy: 1)
         let kept = CGSize(width: 800, height: app.size.height + 40)
 
         func targetHeight(_ store: KeptSizeStore) -> CGFloat? {

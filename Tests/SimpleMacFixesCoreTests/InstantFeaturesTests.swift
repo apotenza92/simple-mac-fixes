@@ -24,26 +24,6 @@ import Testing
     #expect(SpaceShortcuts.match(keyCode: 123, flags: [.maskControl, .maskCommand], in: shortcuts) == nil)
 }
 
-@Test func controlOptionCommandNumbersJumpToDesktopsOneToNine() {
-    let shortcuts = SpaceShortcuts.desktopJumps
-    let jump: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
-    #expect(SpaceShortcuts.match(keyCode: 18, flags: jump, in: shortcuts)?.action == .desktop(0))
-    #expect(SpaceShortcuts.match(keyCode: 25, flags: jump, in: shortcuts)?.action == .desktop(8))
-    #expect(SpaceShortcuts.match(keyCode: 29, flags: jump, in: shortcuts) == nil) // 0 isn't a desktop
-    #expect(SpaceShortcuts.match(keyCode: 18, flags: [.maskControl, .maskCommand], in: shortcuts) == nil)
-    #expect(SpaceShortcuts.match(keyCode: 48, flags: jump, in: shortcuts)?.action == .next)
-    #expect(SpaceShortcuts.match(keyCode: 50, flags: jump, in: shortcuts)?.action == .previous)
-}
-
-@Test func nextAndPreviousGoRoundEverySpace() {
-    let spaces = [true, false, true] // a full-screen app counts as a space here
-    #expect(InstantSpacesFeature.target(for: .next, current: 0, spaces: spaces) == 1)
-    #expect(InstantSpacesFeature.target(for: .next, current: 2, spaces: spaces) == 0)
-    #expect(InstantSpacesFeature.target(for: .previous, current: 0, spaces: spaces) == 2)
-    #expect(InstantSpacesFeature.target(for: .previous, current: 2, spaces: spaces) == 1)
-    #expect(InstantSpacesFeature.target(for: .next, current: 0, spaces: [true]) == nil)
-}
-
 @Test func unchangedSettingsUseTheSystemDefaults() {
     #expect(SpaceShortcuts.parse(nil).prefix(2).map(\.action) == [.left, .right])
 }
@@ -53,9 +33,6 @@ import Testing
     #expect(InstantSpacesFeature.target(for: .left, current: 0, spaces: spaces) == nil)
     #expect(InstantSpacesFeature.target(for: .right, current: 3, spaces: spaces) == nil)
     #expect(InstantSpacesFeature.target(for: .right, current: 0, spaces: spaces) == 1)
-    // Desktop 2 skips the full-screen app.
-    #expect(InstantSpacesFeature.target(for: .desktop(1), current: 0, spaces: spaces) == 2)
-    #expect(InstantSpacesFeature.target(for: .desktop(5), current: 0, spaces: spaces) == nil)
 }
 
 @Test func instantDockRestoresTheDocksOwnSettings() {
@@ -88,13 +65,12 @@ import Testing
     #expect(restarts == 2)
 }
 
-@Test func desktopShortcutsAreTheirOwnSwitch() {
-    #expect(!Feature.desktopShortcuts.enabledByDefault)
-    #expect(!Feature.instantSpaces.enabledByDefault)
-    #expect(!Feature.instantDock.enabledByDefault)
-    #expect(Feature.allCases.suffix(4) == [.instantDock, .instantSpaces, .desktopShortcuts, .hyperKey])
-    #expect(!Feature.hyperKey.enabledByDefault)
-    // Instant switching alone never catches Control-Option-Command keys.
+@Test func onlySystemSpaceShortcutsRemain() {
+    #expect(Feature.allCases.allSatisfy { $0.enabledByDefault })
+    #expect(Feature(rawValue: "desktopShortcuts") == nil)
+    #expect(Feature(rawValue: "hyperKey") == nil)
     let jump: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
-    #expect(SpaceShortcuts.match(keyCode: 18, flags: jump, in: SpaceShortcuts.parse(nil)) == nil)
+    for code: Int64 in [18, 19, 20, 21, 23, 22, 26, 28, 25, 48, 50] {
+        #expect(SpaceShortcuts.match(keyCode: code, flags: jump, in: SpaceShortcuts.parse(nil)) == nil)
+    }
 }

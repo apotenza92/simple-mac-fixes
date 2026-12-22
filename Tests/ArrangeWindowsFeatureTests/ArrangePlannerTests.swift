@@ -3,14 +3,20 @@ import Foundation
 import XCTest
 @testable import ArrangeWindowsFeature
 
-/// The plan entries for a scenario, from the facts the arranger reads for each window. As in an
-/// arrange, each window asks for its own size, at most X Large (`AppProfiles.ownSize`).
+/// The plan entries for a scenario. The windows of an app with no chosen size ask for the size
+/// that they have, at most X Large, so the plans have windows of many sizes. (An arrange asks for
+/// the size for other apps, `PlanApp.size`.)
 func planEntries(for scenario: Scenario, setup: ArrangeSetup = .standard) -> [PlanEntry] {
     let zones = AppZones(setup: setup)
+    let largest = ZoneWindowSize.extraLarge.rule.size(on: scenario.area.size)
     return scenario.windows.map { window in
-        PlanEntry(id: window.id, frame: window.frame, depth: window.depth, keptSize: window.kept,
-                  app: PlanApp(info: window.app, zones: zones, screen: scenario.area.size)
-                      .sized(AppProfiles.ownSize(window.frame.size, screen: scenario.area.size)))
+        var app = PlanApp(info: window.app, zones: zones, screen: scenario.area.size)
+        let listed = zones.listing(for: window.app)?.app
+        if listed?.size == nil, listed?.flipped == nil {
+            app.size = CGSize(width: min(window.frame.width, largest.width).rounded(),
+                              height: min(window.frame.height, largest.height).rounded())
+        }
+        return PlanEntry(id: window.id, frame: window.frame, depth: window.depth, keptSize: window.kept, app: app)
     }
 }
 
@@ -78,46 +84,36 @@ final class ArrangePlannerTests: XCTestCase {
         }
     }
 
-    // MARK: Own sizes
+    // MARK: Sizes
 
-    /// A window keeps the size that it has (the owner's request of 9 December 2026: "smarter and
-    /// much more automated"), unless the person chose a size for its app. Before, every app got Small.
-    func testAWindowKeepsItsOwnSize() {
-        let area = Sample.large
-        let frame = CGRect(x: 300, y: 200, width: 937, height: 611)
-        let scenario = Scenario(name: "own", area: area, gap: 8,
-                                windows: [SampleWindow(id: 0, app: Sample.unknown, frame: frame, depth: 0),
-                                          SampleWindow(id: 1, app: Sample.mail, frame: frame.offsetBy(dx: 900, dy: 300),
-                                                       depth: 1)])
-        let plan = ArrangePlanner.plan(entries: planEntries(for: scenario, setup: .plain), area: area, gap: 8, setup: .plain)
-        for target in plan.targets {
-            XCTAssertEqual(target.frame.size, frame.size, "window \(target.id)")
+    /// An app with no chosen size gets the size for other apps, listed or not (the owner's report
+    /// of 22 December 2026: Pocket Casts, listed with no size, stayed at X Large).
+    func testAnAppWithNoChosenSizeGetsTheSizeForOtherApps() {
+        let area = Sample.large.size
+        var setup = ArrangeSetup.standard
+        let listed = AppInfo(bundleIdentifier: "com.electron.pocket-casts", category: nil, isBrowser: false)
+        XCTAssertNotNil(AppZones(setup: setup).listing(for: listed))
+        for size in ZoneWindowSize.steps {
+            setup.otherAppsSize = size
+            let zones = AppZones(setup: setup.normalized())
+            for app in [listed, Sample.unknown] {
+                XCTAssertEqual(PlanApp(info: app, zones: zones, screen: area).size, size.rule.size(on: area))
+            }
+            XCTAssertEqual(PlanApp(info: Sample.mail, zones: zones, screen: area).size,
+                           ZoneWindowSize.medium.rule.size(on: area), "a chosen size wins")
         }
-        XCTAssertNotEqual(frame.size, ZoneWindowSize.small.rule.size(on: area.size))
     }
 
-    /// A huge window (here a maximized one) is asked for X Large on its screen, so it does not
-    /// hide every window round it. Each side is capped by itself.
-    func testAChosenSizeWinsOverTheWindowsOwnSize() {
-        let area = Sample.large
-        var setup = ArrangeSetup.plain
-        let index = setup.zones.firstIndex { $0.id == "bottomLeft" }!
-        setup.zones[index].apps[0].size = .large
-        let flippedIndex = setup.zones[index].apps.firstIndex { $0.bundleIdentifier == "com.apple.Notes" }!
-        setup.zones[index].apps[flippedIndex].flipped = true
-        let zones = AppZones(setup: setup)
-        let own = CGSize(width: 937, height: 611)
-        let mail = PlanApp(info: Sample.mail, zones: zones, screen: area.size)
-        XCTAssertTrue(mail.hasChosenSize)
-        XCTAssertEqual(mail.sized(own).size, ZoneWindowSize.large.rule.size(on: area.size))
-        let notes = PlanApp(info: AppInfo(bundleIdentifier: "com.apple.Notes", category: nil, isBrowser: false),
-                            zones: zones, screen: area.size)
-        XCTAssertTrue(notes.hasChosenSize, "an orientation is a choice too")
-        XCTAssertEqual(notes.sized(own).size, AppProfiles.flippedSize(.small, screen: area.size))
-        let calendar = PlanApp(info: AppInfo(bundleIdentifier: "com.apple.iCal", category: nil, isBrowser: false),
-                               zones: zones, screen: area.size)
-        XCTAssertFalse(calendar.hasChosenSize, "listed with no size")
-        XCTAssertEqual(calendar.sized(own).size, own)
+    /// Portrait is a fixed share of the same size in Landscape, cut only at the screen's height.
+    func testPortraitIsAShareOfLandscape() {
+        for screen in Sample.screens.map(\.area.size) + [Sample.ultrawide.size] {
+            for size in ZoneWindowSize.steps {
+                let wide = size.rule.size(on: screen)
+                let tall = AppProfiles.flippedSize(size, screen: screen)
+                XCTAssertEqual(tall.width, wide.width * 0.7, accuracy: 0.51)
+                XCTAssertEqual(tall.height, min(wide.height * 1.3, screen.height), accuracy: 0.51)
+            }
+        }
     }
 
     /// One window on a display goes to the middle, at its size (the owner's request of
@@ -132,7 +128,7 @@ final class ArrangePlannerTests: XCTestCase {
             let target = plan.targets[0].frame
             XCTAssertEqual(target.midX, screen.midX, accuracy: 1, "\(screen)")
             XCTAssertEqual(target.midY, screen.midY, accuracy: 1, "\(screen)")
-            XCTAssertEqual(target.size, AppProfiles.ownSize(frame.size, screen: screen.size), "\(screen)")
+            XCTAssertEqual(target.size, planEntries(for: one)[0].app.size, "\(screen)")
 
             let two = Scenario(name: "two", area: screen, gap: 8,
                                windows: [SampleWindow(id: 0, app: Sample.unknown, frame: frame, depth: 0),
@@ -140,29 +136,6 @@ final class ArrangePlannerTests: XCTestCase {
             let zonePlan = ArrangePlanner.plan(entries: planEntries(for: two), area: screen, gap: 8)
             XCTAssertEqual(ArrangePlanner.centringALoneWindow(zonePlan, area: screen, gap: 8), zonePlan)
         }
-    }
-
-    func testAHugeWindowIsCappedAtXLarge() {
-        for screen in Sample.screens.map(\.area) + [Sample.ultrawide] {
-            let extraLarge = WindowSizes.standard.rule(for: .extraLarge).size(on: screen.size)
-            XCTAssertEqual(AppProfiles.largestOwnSize(screen: screen.size), extraLarge)
-            XCTAssertEqual(AppProfiles.ownSize(screen.insetBy(dx: 8, dy: 8).size, screen: screen.size), extraLarge,
-                           "\(screen)")
-            // Only the side that is too large changes.
-            let wide = CGSize(width: screen.width, height: 400)
-            XCTAssertEqual(AppProfiles.ownSize(wide, screen: screen.size), CGSize(width: extraLarge.width, height: 400))
-            let scenario = Scenario(name: "huge", area: screen, gap: 8,
-                                    windows: [SampleWindow(id: 0, app: Sample.unknown, frame: screen, depth: 0),
-                                              SampleWindow(id: 1, app: Sample.unknown,
-                                                           frame: CGRect(x: screen.minX, y: screen.minY, width: 700, height: 500),
-                                                           depth: 1)])
-            let plan = ArrangePlanner.plan(entries: planEntries(for: scenario), area: screen, gap: 8)
-            let huge = plan.targets.first { $0.id == 0 }!.frame
-            XCTAssertLessThanOrEqual(huge.width, extraLarge.width, "\(screen)")
-            XCTAssertLessThanOrEqual(huge.height, extraLarge.height, "\(screen)")
-        }
-        // On the owner's 2560 screen X Large is 1741 × 1089.
-        XCTAssertEqual(AppProfiles.largestOwnSize(screen: AppProfiles.referenceArea), CGSize(width: 1741, height: 1089))
     }
 
     /// Arranging again moves nothing: a second plan from the first plan's frames, with the sizes

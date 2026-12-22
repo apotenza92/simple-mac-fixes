@@ -88,8 +88,9 @@ extension WindowLayout {
     /// Boat overlap: how much of each boat the boat in front of it hides (the owner's request of
     /// 4 December 2026: the oars had an Overlap and the boats none). 90%, the same as Diagonal
     /// overlap (the owner's request of 6 December 2026: "default overlap of 90 for diagonal
-    /// things"; 95% before, from a straight stack).
-    public static let boatOverlap: CGFloat = 0.9
+    /// things"; 95% before, from a straight stack). 85% since 22 December 2026: the owner's own
+    /// value became the default.
+    public static let boatOverlap: CGFloat = 0.85
 
     /// The step from one boat of a stack to the next, for boats of `size` of which the next boat
     /// hides `overlap` of the area. Every stack is diagonal (the owner's request of 6 December

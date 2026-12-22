@@ -164,7 +164,7 @@ struct SetupGuideView: View {
                                     detail: "The green button makes a window fill the screen.")
                             Divider()
                             feature("rectangle.split.3x1", title: "Desktops",
-                                    detail: "Switch desktops straight away, without the slide. Control-Option-Command and a number jumps to that desktop.")
+                                    detail: "Use your existing shortcuts to switch spaces without the slide.")
                             Divider()
                             feature("dock.rectangle", title: "The Dock",
                                     detail: "Point at an app to see all its windows and pick one. Option-click a folder to open it. A hidden Dock appears straight away.")
