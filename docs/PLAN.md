@@ -14,7 +14,7 @@ Simple Mac Fixes merges Macsimize, Dockmint (App Exposé only) and Simple Mac Ke
 
 ## Next
 
-1. **Hardware testing** of every fix (checklist in `AGENTS.md`).
+1. **Hardware testing** of every fix (checklist in `docs/development.md`).
 2. ~~**Homebrew automation**~~ done: the tap publishes from the attested bundle on each release.
 3. ~~**Website**~~ done: https://apotenza92.github.io/simple-mac-fixes/.
 4. **Migration**:
