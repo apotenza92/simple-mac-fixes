@@ -21,11 +21,16 @@ jobs:
       - run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
       - run: node --test scripts/release/test_downloads.mjs
   test:
+    name: ${{ matrix.check }} (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        # Only Intel needs a second job to overlap the two builds.
+        include:
+          - { runner: macos-15, check: test, stage: all }
+          - { runner: macos-15-intel, check: test, stage: tests }
+          - { runner: macos-15-intel, check: bundle, stage: bundle }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - run: scripts/test.sh
+      - run: scripts/test.sh ${{ matrix.stage }}
