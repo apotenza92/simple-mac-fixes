@@ -21,13 +21,8 @@ final class AudioPipeline {
         gainPointer = .allocate(capacity: 1)
         gainPointer.initialize(to: gain)
 
-        do {
-            try build(output: output, excluding: process)
-        } catch {
-            gainPointer.deinitialize(count: 1)
-            gainPointer.deallocate()
-            throw error
-        }
+        // The instance is fully initialized, so deinit also runs if build throws.
+        try build(output: output, excluding: process)
     }
 
     private func build(output: AudioDevice, excluding process: AudioObjectID) throws {
