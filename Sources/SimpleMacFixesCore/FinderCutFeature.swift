@@ -8,6 +8,7 @@ public final class FinderCutFeature {
         kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField",
     ]
 
+    private static let ownEventMarker: Int64 = 0x534D46435554 // SMFCUT
     private var tracker = FinderCutTracker()
     private lazy var tap = EventTap(types: [.keyDown]) { [weak self] _, event in
         self?.process(event) ?? true
@@ -19,7 +20,7 @@ public final class FinderCutFeature {
     @discardableResult public func start() -> Bool { tap.start() }
     public func stop() {
         tap.stop()
-        tracker = FinderCutTracker()
+        tracker.cancel()
     }
 
     /// Returns false to drop the key press.
@@ -27,9 +28,9 @@ public final class FinderCutFeature {
         // Every key press on the Mac comes through here; ordinary typing leaves at once.
         let modifiers = event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate])
         guard modifiers == .maskCommand else { return true }
-        let shortcut = FinderCutTracker.shortcut(
+        let shortcut = tracker.observeCommand(
             characters: NSEvent(cgEvent: event)?.charactersIgnoringModifiers,
-            commandOnly: true
+            isOwnEvent: event.getIntegerValueField(.eventSourceUserData) == Self.ownEventMarker
         )
         guard shortcut != .other,
               let finder = Self.targetApplication(of: event),
@@ -48,9 +49,13 @@ public final class FinderCutFeature {
         case .passThrough:
             return true
         case .copyInsteadOfCut:
-            guard Self.type("c", flags: .maskCommand) else { return true }
+            guard Self.type("c", flags: .maskCommand) else {
+                tracker.cancel()
+                return true
+            }
+            let id = tracker.copyID
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.tracker.copyFinished(pasteboardChangeCount: NSPasteboard.general.changeCount)
+                self?.tracker.copyFinished(id: id, pasteboardChangeCount: NSPasteboard.general.changeCount)
             }
             return false
         case .moveInsteadOfPaste:
@@ -65,6 +70,7 @@ public final class FinderCutFeature {
         for isDown in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown) else { return false }
             event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: ownEventMarker)
             event.post(tap: .cghidEventTap)
         }
         return true
@@ -103,7 +109,7 @@ public final class FinderCutFeature {
     static func keyCode(for character: Character) -> CGKeyCode? {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
-        else { return CGKeyCode(kVK_ANSI_C) }
+        else { return nil }
         let layoutData = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
         let target = String(character)
         return layoutData.withUnsafeBytes { raw -> CGKeyCode? in
