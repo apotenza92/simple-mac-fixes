@@ -9,12 +9,15 @@ final class DragFollowerTests: XCTestCase {
         var clock: TimeInterval = 0
     }
 
-    private func follower(for window: Window) -> DragFollower {
+    private func follower(for window: Window, reads: XCTestExpectation? = nil) -> DragFollower {
         DragFollower(
             pointerOffset: CGPoint(x: 300, y: 14),
             restDelay: 0.02,
             now: { window.clock },
-            currentOrigin: { window.origin },
+            currentOrigin: {
+                reads?.fulfill()
+                return window.origin
+            },
             write: {
                 window.origin = $0
                 window.writes.append($0)
@@ -22,9 +25,14 @@ final class DragFollowerTests: XCTestCase {
         )
     }
 
-    private func settle(_ follower: DragFollower, for interval: TimeInterval = 0.08) {
-        follower.waitUntilIdle()
-        Thread.sleep(forTimeInterval: interval)
+    private func checkAfterRest(_ window: Window, move: (DragFollower) -> Void) {
+        // One origin read while following, then another at rest or on release.
+        let reads = expectation(description: "Check the window again after the move")
+        reads.expectedFulfillmentCount = 2
+        let follower = follower(for: window, reads: reads)
+        move(follower)
+        wait(for: [reads], timeout: 2)
+        // The read comes just before the possible write on the same serial queue.
         follower.waitUntilIdle()
     }
 
@@ -81,24 +89,20 @@ final class DragFollowerTests: XCTestCase {
 
     func testAWindowOffThePointerIsPutBackWhenThePointerRests() {
         let window = Window()
-        let follower = follower(for: window)
-
         window.origin = CGPoint(x: 265, y: 80)
-        follower.pointerMoved(to: CGPoint(x: 560, y: 90))
-        // Longer than the usual wait: on the Intel release runner, the 0.02 s rest had not ended
-        // after 0.08 s.
-        settle(follower, for: 0.3)
+        checkAfterRest(window) { follower in
+            follower.pointerMoved(to: CGPoint(x: 560, y: 90))
+        }
 
         XCTAssertEqual(window.writes, [CGPoint(x: 260, y: 76)])
     }
 
     func testAWindowUnderThePointerIsLeftAloneWhenThePointerRests() {
         let window = Window()
-        let follower = follower(for: window)
-
         window.origin = CGPoint(x: 260.5, y: 76)
-        follower.pointerMoved(to: CGPoint(x: 560, y: 90))
-        settle(follower)
+        checkAfterRest(window) { follower in
+            follower.pointerMoved(to: CGPoint(x: 560, y: 90))
+        }
 
         XCTAssertTrue(window.writes.isEmpty)
     }
@@ -141,12 +145,11 @@ final class DragFollowerTests: XCTestCase {
 
     func testTheReleaseChecksThePlaceOnce() {
         let window = Window()
-        let follower = follower(for: window)
-
         window.origin = CGPoint(x: 265, y: 80)
-        follower.finish(at: CGPoint(x: 560, y: 90))
-        follower.pointerMoved(to: CGPoint(x: 900, y: 500))
-        settle(follower)
+        checkAfterRest(window) { follower in
+            follower.finish(at: CGPoint(x: 560, y: 90))
+            follower.pointerMoved(to: CGPoint(x: 900, y: 500))
+        }
 
         XCTAssertEqual(window.writes, [CGPoint(x: 260, y: 76)])
     }
