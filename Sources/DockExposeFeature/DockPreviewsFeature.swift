@@ -155,7 +155,7 @@ public final class DockPreviewsFeature {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Which cards are dimmed changes with the desktop; their order doesn't.
-                if self.panel.isShown { self.refreshShown() }
+                if let visit = self.shownVisit { self.refreshShown(visit) }
                 guard let window = self.focusAfterSwitch else { return }
                 self.focusAfterSwitch = nil
                 let done = self.focusAfterSwitchDone ?? {}
@@ -181,6 +181,7 @@ public final class DockPreviewsFeature {
     }
 
     private func control(_ control: DockWindows.Control, on window: DockWindow) {
+        guard let visit = shownVisit else { return }
         if control != .maximize {
             // Its window goes from the screen: no live card and no window shown in place.
             liveWindow.freeze(window.id)
@@ -213,26 +214,41 @@ public final class DockPreviewsFeature {
                         // captured once it is in the Dock.
                         if control != .minimize { self.thumbnails.expire(window.id) }
                         self.fullPictures[window.id] = nil
-                        self.refreshShown(keeping: minimized)
+                        self.refreshShown(visit, keeping: minimized)
                     }
                 }
             }
         }
     }
 
-    /// Reads the shown app's windows again. `kept`, a window just minimized from its card,
-    /// stays in the preview even when a read misses it: such a read closed the preview
-    /// under the pointer.
-    private func refreshShown(keeping kept: DockWindow? = nil) {
-        guard let bundleIdentifier = shownBundle, let icon = shownIcon else { return }
+    /// The same panel can show another app, or reopen for the same app, during a minimize.
+    struct PreviewVisit: Equatable {
+        let bundleIdentifier: String
+        let number: Int
+
+        /// A window can be missing during its animation. Only its original preview may keep it.
+        func windows(from read: [DockWindow], keeping kept: DockWindow?, shown: PreviewVisit?) -> [DockWindow]? {
+            guard self == shown else { return nil }
+            guard let kept, !read.contains(where: { $0.id == kept.id }) else { return read }
+            return read + [kept]
+        }
+    }
+
+    private var shownVisit: PreviewVisit? {
+        guard let shownBundle, panel.isShown else { return nil }
+        return PreviewVisit(bundleIdentifier: shownBundle, number: panel.model.visit)
+    }
+
+    private func refreshShown(_ visit: PreviewVisit, keeping kept: DockWindow? = nil) {
+        guard visit == shownVisit else { return }
         lookupQueue.async { [weak self, recentWindows] in
-            var windows = recentWindows.windows(of: bundleIdentifier, maxAge: 0)
-            if let kept, !windows.contains(where: { $0.id == kept.id }) { windows.append(kept) }
+            let read = recentWindows.windows(of: visit.bundleIdentifier, maxAge: 0)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.shownBundle == bundleIdentifier else { return }
+                    guard let self, let icon = self.shownIcon,
+                          let windows = visit.windows(from: read, keeping: kept, shown: self.shownVisit) else { return }
                     if windows.count > 1 {
-                        self.present((bundleIdentifier, icon), windows)
+                        self.present((visit.bundleIdentifier, icon), windows)
                     } else {
                         self.hide()
                     }

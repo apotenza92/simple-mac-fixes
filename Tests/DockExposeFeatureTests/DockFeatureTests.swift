@@ -174,3 +174,24 @@ private let previewFrame = CGRect(x: 400, y: 900, width: 500, height: 200)
     #expect(window(.here).isOnScreen && window(.otherDesktop).isOnScreen)
     #expect(!window(.minimized).isOnScreen && !window(.hidden).isOnScreen)
 }
+
+@Test func aDelayedMinimizeCannotChangeAnotherPreview() {
+    let origin = DockPreviewsFeature.PreviewVisit(bundleIdentifier: "A", number: 1)
+    let other = DockPreviewsFeature.PreviewVisit(bundleIdentifier: "B", number: 2)
+    let reopened = DockPreviewsFeature.PreviewVisit(bundleIdentifier: "A", number: 3)
+    let kept = DockWindow(id: 1, processIdentifier: 1, title: "A1", place: .minimized, bounds: .zero)
+    let read = [DockWindow(id: 2, processIdentifier: 2, title: "B1", place: .here, bounds: .zero),
+                DockWindow(id: 3, processIdentifier: 2, title: "B2", place: .here, bounds: .zero)]
+    #expect(origin.windows(from: read, keeping: kept, shown: other) == nil)
+    #expect(origin.windows(from: [], keeping: kept, shown: nil) == nil)
+    #expect(origin.windows(from: [], keeping: kept, shown: reopened) == nil)
+}
+
+@Test func aMinimizeKeepsOnlyAMissingCardDuringTheOriginalVisit() {
+    let visit = DockPreviewsFeature.PreviewVisit(bundleIdentifier: "A", number: 1)
+    let kept = DockWindow(id: 1, processIdentifier: 1, title: "A1", place: .minimized, bounds: .zero)
+    let other = DockWindow(id: 2, processIdentifier: 1, title: "A2", place: .here, bounds: .zero)
+    #expect(visit.windows(from: [other], keeping: kept, shown: visit) == [other, kept])
+    let restored = kept.moved(to: .here)
+    #expect(visit.windows(from: [restored, other], keeping: kept, shown: visit) == [restored, other])
+}
