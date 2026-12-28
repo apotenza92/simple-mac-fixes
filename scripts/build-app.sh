@@ -21,8 +21,8 @@ else
 fi
 app_dir="${repo_dir}/build/${display_name}.app"
 
-swift build --package-path "${repo_dir}" -c release --product SimpleMacFixes
-build_dir="$(swift build --package-path "${repo_dir}" -c release --show-bin-path)"
+swift build ${SIMPLEMACFIXES_CI_LOCKED:+--force-resolved-versions} --package-path "${repo_dir}" -c release --product SimpleMacFixes
+build_dir="$(swift build ${SIMPLEMACFIXES_CI_LOCKED:+--force-resolved-versions} --package-path "${repo_dir}" -c release --show-bin-path)"
 
 rm -rf "${app_dir:?}"
 mkdir -p "${app_dir}/Contents/MacOS" "${app_dir}/Contents/Resources" "${app_dir}/Contents/Frameworks"
