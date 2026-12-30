@@ -10,7 +10,7 @@ case "${1:-all}" in
 esac
 
 if [[ "${1:-all}" != bundle ]]; then
-    swift test --package-path "${repo_dir}"
+    swift test ${SIMPLEMACFIXES_CI_LOCKED:+--force-resolved-versions} --package-path "${repo_dir}"
 fi
 if [[ "${1:-all}" != tests ]]; then
     "${repo_dir}/scripts/build-app.sh"

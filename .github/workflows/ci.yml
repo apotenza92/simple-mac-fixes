@@ -34,3 +34,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/test.sh ${{ matrix.stage }}
+        env:
+          SIMPLEMACFIXES_CI_LOCKED: "1"
