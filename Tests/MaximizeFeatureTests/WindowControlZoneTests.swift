@@ -43,6 +43,7 @@ final class WindowControlZoneTests: XCTestCase {
 
 final class BoundedContextResolverTests: XCTestCase {
     private final class SlowResolver: GreenButtonContextResolving, TitleBarContextResolving, @unchecked Sendable {
+        let started = DispatchSemaphore(value: 0)
         let delay: TimeInterval
         init(delay: TimeInterval) { self.delay = delay }
         func resolveGreenButtonClick(at location: CGPoint) -> ClickedWindowContext? {
@@ -50,6 +51,7 @@ final class BoundedContextResolverTests: XCTestCase {
             return nil
         }
         func resolveTitleBarInteraction(at location: CGPoint, isDoubleClick: Bool) -> TitleBarInteractionContext? {
+            started.signal()
             Thread.sleep(forTimeInterval: delay)
             return nil
         }
@@ -68,6 +70,21 @@ final class BoundedContextResolverTests: XCTestCase {
 }
 
 extension BoundedContextResolverTests {
+    func testAResolverAcceptsAnotherLookupAfterATimeout() {
+        let app = SlowResolver(delay: 0.02)
+        let resolver = BoundedContextResolver(base: app, deadline: 0)
+        _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false)
+        XCTAssertEqual(app.started.wait(timeout: .now() + 2), .success)
+
+        // A busy resolver drops the request. Retry until the app sees a second one.
+        let deadline = DispatchTime.now() + 2
+        repeat {
+            _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false)
+            if app.started.wait(timeout: .now() + 0.01) == .success { return }
+        } while DispatchTime.now() < deadline
+        XCTFail("The resolver stayed busy after the first lookup finished")
+    }
+
     func testAPressOnAMaximizedWindowWaitsLongerForASlowApp() {
         // Mail answered in 141 to 155 ms: past the usual limit, inside the longer one. A short
         // usual limit here, so a slow test machine still ends well before the app's answer (the
@@ -76,12 +93,10 @@ extension BoundedContextResolverTests {
         var start = Date()
         _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false)
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
-        // Until the slow app has answered the first question (at 0.25 s), with room to spare:
-        // while it is still busy, the next question does not wait at all.
-        Thread.sleep(forTimeInterval: 0.4)
-
+        // Use an independent resolver. A busy one intentionally skips the next lookup.
+        let maximized = BoundedContextResolver(base: SlowResolver(delay: 0.25), deadline: 0.05)
         start = Date()
-        _ = resolver.resolveTitleBarInteraction(at: .zero, isDoubleClick: false, waitsLonger: true)
+        _ = maximized.resolveTitleBarInteraction(at: .zero, isDoubleClick: false, waitsLonger: true)
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.24)
     }
 
