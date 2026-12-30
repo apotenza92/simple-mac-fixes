@@ -41,7 +41,7 @@ final class ZoneEngineTests: XCTestCase {
     /// Whether the places fit the room at their closest and smallest. When they do not, they run
     /// past the room and are pulled back onto it, and some windows can hide (the user's choice
     /// for small screens).
-    private func fits(_ sizes: [CGSize], layout: ZoneLayout, in inner: CGRect) -> Bool {
+    private func fits(_ sizes: ArraySlice<CGSize>, layout: ZoneLayout, in inner: CGRect) -> Bool {
         let count = sizes.count
         let span: (x: Int, y: Int)
         switch layout {
@@ -73,13 +73,13 @@ final class ZoneEngineTests: XCTestCase {
                         let inner = room.rect(in: screen.area).insetBy(dx: 8, dy: 8)
                         // A diagonal needs about twice the room of a diamond.
                         let most = layout == .diagonal ? 6 : 8
+                        let zones = AppZones(setup: setup)
+                        let sizes = mixed.prefix(most).map { PlanApp(info: $0, zones: zones, screen: screen.area.size).size }
                         for count in 1...most {
                             let frames = plan(Array(mixed.prefix(count)), area: screen.area, setup: setup)
                                 .targets.map(\.frame)
-                            let label = "\(screen.name) \(room) \(anchor) \(layout) \(count)"
-                            let zones = AppZones(setup: setup)
-                            let sizes = mixed.prefix(count).map { PlanApp(info: $0, zones: zones, screen: screen.area.size).size }
-                            let fit = fits(sizes, layout: layout, in: inner)
+                            var label: String { "\(screen.name) \(room) \(anchor) \(layout) \(count)" }
+                            let fit = fits(sizes.prefix(count), layout: layout, in: inner)
                             if !fit { crowded += 1 }
                             for (index, frame) in frames.enumerated() {
                                 XCTAssertTrue(inner.contains(frame), "\(label): \(frame) is outside the room")
@@ -99,12 +99,6 @@ final class ZoneEngineTests: XCTestCase {
         XCTAssertLessThan(crowded, 120)
     }
 
-    /// Main and around on every anchor and room of the nine screens, with no main app, one and
-    /// two: every window stays inside the gap. Every window shows a part where the standard
-    /// middle does today: rooms 1920 points wide or more with one main window, 2560 or more
-    /// with two (on a 1920 screen, two main windows and three round them can hide the back one,
-    /// today as well). On smaller rooms windows stay usable and may hide one another (the
-    /// user's choice).
     /// A Main and around zone at a corner or an edge sits at its place, not in the middle of the
     /// screen (the owner's report): its main window leans to that side.
     func testMainAndAroundSitsAtItsPlace() {
@@ -137,20 +131,34 @@ final class ZoneEngineTests: XCTestCase {
         }
     }
 
-    func testMainAndAroundOnEveryAnchorAndRoomKeepsAPartToClick() {
-        let groups: [[AppInfo]] = [
-            [S.finder, S.claude, S.unknown, S.other, S.unknown],
-            [S.t3, S.finder, S.claude, S.unknown, S.other],
-            [S.t3, S.word, S.finder, S.claude, S.unknown],
+    /// Main and around on every anchor and room of the nine screens, with no main app, one and
+    /// two: every window stays inside the gap. Every window shows a part where the standard
+    /// middle does today: rooms 1920 points wide or more with one main window, 2560 or more
+    /// with two (on a 1920 screen, two main windows and three round them can hide the back one,
+    /// today as well). On smaller rooms windows stay usable and may hide one another (the
+    /// user's choice).
+    func testMainAndAroundOnEveryAnchorAndRoomKeepsAPartToClick() throws {
+        let oneMain = [S.t3, S.finder, S.claude, S.unknown, S.other]
+        let twoMains = [S.t3, S.word, S.finder, S.claude, S.unknown]
+        // Keep the unlisted fallback cases as well as explicit main apps.
+        let groups: [(apps: [AppInfo], listed: Int)] = [
+            ([S.finder, S.claude, S.unknown, S.other, S.unknown], 0),
+            (oneMain, 0), (twoMains, 0),
+            (oneMain, 1), (twoMains, 2),
         ]
         for screen in S.screens {
             for room in ZoneRoom.allCases {
+                let roomRect = room.rect(in: screen.area)
+                let inner = roomRect.insetBy(dx: 8, dy: 8)
                 for anchor in ZoneAnchor.allCases {
-                    let setup = oneZone(anchor: anchor, room: room, layout: .mainAndAround(MainAndAround()))
-                    let roomRect = room.rect(in: screen.area)
-                    let inner = roomRect.insetBy(dx: 8, dy: 8)
-                    for apps in groups {
+                    let base = oneZone(anchor: anchor, room: room, layout: .mainAndAround(MainAndAround()))
+                    for (apps, listed) in groups {
+                        var setup = base
+                        setup.zones[0].apps = try apps.prefix(listed).map {
+                            ZoneApp(bundleIdentifier: try XCTUnwrap($0.bundleIdentifier), role: .main)
+                        }
                         for count in 1...apps.count {
+                            let mains = min(listed, count)
                             let result = plan(Array(apps.prefix(count)), area: screen.area, setup: setup)
                             let frames = result.targets.map(\.frame)
                             // Front to back after the arrange: the raised group's last window is in front.
@@ -160,11 +168,15 @@ final class ZoneEngineTests: XCTestCase {
                                 guard let ia, let ib else { return true }
                                 return ia > ib
                             }
-                            let label = "\(screen.name) \(room) \(anchor) \(count) of \(apps.map { $0.bundleIdentifier ?? "" })"
+                            var label: String { "\(screen.name) \(room) \(anchor) \(count) of \(apps.map { $0.bundleIdentifier ?? "" })" }
+                            let mainIDs = result.targets.filter { $0.role == .main }.map(\.id)
+                            if mains == 0 {
+                                XCTAssertEqual(mainIDs.count, 1, label)
+                            } else {
+                                XCTAssertEqual(mainIDs.sorted(), Array(0..<mains), label)
+                            }
                             for (index, frame) in frames.enumerated() {
                                 XCTAssertTrue(inner.contains(frame), "\(label): \(frame) is outside the room")
-                                let zones = AppZones(setup: setup)
-                                let mains = apps.prefix(count).filter { PlanApp(info: $0, zones: zones, screen: screen.area.size).isHull }.count
                                 guard roomRect.width >= (mains >= 2 ? 2560 : 1920), roomRect.height >= 1000 else { continue }
                                 // Every window keeps its own size and lies 70% over the main window
                                 // (the owner's requests). In a zone at a corner place, a window pulled
