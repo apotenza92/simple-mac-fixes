@@ -24,7 +24,23 @@ public struct FinderCutTracker: Equatable {
 
     public private(set) var pending: Pending = .none
 
+    // Separate cuts can start at the same change count. Never let an older
+    // confirmation finish a newer cut, even across a feature stop and restart.
+    public private(set) var copyID: UInt64 = 0
+
     public init() {}
+
+    public mutating func cancel() {
+        pending = .none
+    }
+
+    /// Observe Command-C before checking the target app or focus. A real copy
+    /// cancels a cut immediately, even before the pasteboard has changed.
+    mutating func observeCommand(characters: String?, isOwnEvent: Bool) -> Shortcut {
+        guard !isOwnEvent else { return .other }
+        if characters?.lowercased() == "c" { cancel() }
+        return Self.shortcut(characters: characters, commandOnly: true)
+    }
 
     public static func shortcut(characters: String?, commandOnly: Bool) -> Shortcut {
         guard commandOnly else { return .other }
@@ -46,13 +62,14 @@ public struct FinderCutTracker: Equatable {
         guard shortcut != .other, finderIsFrontmost, !textInputFocused else { return .passThrough }
         switch shortcut {
         case .cut:
+            copyID &+= 1
             pending = .awaitingCopy(previousChangeCount: pasteboardChangeCount)
             return .copyInsteadOfCut
         case .paste:
             let isCut: Bool
             switch pending {
             case .none: isCut = false
-            case let .awaitingCopy(previous): isCut = pasteboardChangeCount != previous
+            case let .awaitingCopy(previous): isCut = Self.isSingleChange(from: previous, to: pasteboardChangeCount)
             case let .ready(changeCount): isCut = pasteboardChangeCount == changeCount
             }
             pending = .none
@@ -62,10 +79,14 @@ public struct FinderCutTracker: Equatable {
         }
     }
 
-    /// Call shortly after `copyInsteadOfCut` once Finder has written the pasteboard.
-    public mutating func copyFinished(pasteboardChangeCount: Int) {
-        guard case let .awaitingCopy(previous) = pending else { return }
-        // An unchanged pasteboard means nothing was selected.
-        pending = pasteboardChangeCount == previous ? .none : .ready(changeCount: pasteboardChangeCount)
+    private static func isSingleChange(from previous: Int, to current: Int) -> Bool {
+        current > previous && current - 1 == previous
+    }
+
+    public mutating func copyFinished(id: UInt64, pasteboardChangeCount: Int) {
+        guard id == copyID, case let .awaitingCopy(previous) = pending else { return }
+        // No change means no selection. Multiple changes are ambiguous.
+        pending = Self.isSingleChange(from: previous, to: pasteboardChangeCount)
+            ? .ready(changeCount: pasteboardChangeCount) : .none
     }
 }
